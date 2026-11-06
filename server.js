@@ -3,7 +3,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const PDFDocument = require('pdfkit');
-const { randomBytes, randomUUID, scryptSync, timingSafeEqual } = require('crypto');
+const { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } = require('crypto');
 const { Pool } = require('pg');
 const path = require('path');
 
@@ -34,6 +34,14 @@ async function initDb(){
     UNIQUE(student_id,room_code,question_index)
   )`);
   await db.query('CREATE INDEX IF NOT EXISTS answer_history_student_idx ON answer_history(student_id,answered_at DESC)');
+  // Persist student authentication independently of live quiz rooms.
+  await db.query(`CREATE TABLE IF NOT EXISTS student_sessions (
+    token_hash TEXT PRIMARY KEY,
+    student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL
+  )`);
+  await db.query('CREATE INDEX IF NOT EXISTS student_sessions_expiry_idx ON student_sessions(expires_at)');
 }
 function hashPassword(password, salt = randomBytes(16).toString('hex')) {
   return { salt, hash: scryptSync(password, salt, 64).toString('hex') };
@@ -58,7 +66,10 @@ function cleanQuestions(input) {
 }
 const sessions = new Map(); // roomCode -> active session
 const teacherTokens = new Map(); // token -> teacherId; memory-only, invalidated by restart
-const studentTokens = new Map(); // token -> studentId
+// Student tokens are hashed and stored in PostgreSQL, never in process memory.
+function hashStudentToken(token) {
+  return createHash('sha256').update(String(token || '')).digest('hex');
+}
 const teacherSockets = new Map(); // socket id -> teacher id
 const playerSockets = new Map(); // socket id -> {code, playerId}
 const studentSockets = new Map(); // socket id -> student id
@@ -242,20 +253,48 @@ io.on('connection',socket=>{
       const username=String(data?.username||'').trim().toLowerCase();const password=String(data?.password||'');
       const {rows}=await db.query('SELECT * FROM users WHERE role=$1 AND username=$2',['student',username]);const user=rows[0];
       if(!user||!verifyPassword(password,user))throw Error('Incorrect student username or password.');
+      const newToken=randomBytes(32).toString('hex');
+      await db.query(`INSERT INTO student_sessions(token_hash,student_id,expires_at)
+        VALUES($1,$2,NOW() + INTERVAL '30 days')`,[hashStudentToken(newToken),user.id]);
       detachStudent(socket);detachTeacher(socket);studentSockets.set(socket.id,user.id);
-      const token=randomBytes(32).toString('hex');studentTokens.set(token,user.id);
-      socket.emit('student:token',token);socket.emit('student:granted',{username:user.username});await sendHistory(socket);
+      socket.emit('student:token',newToken);
+      socket.emit('student:granted',{username:user.username});
+      await sendHistory(socket);
     }catch(e){emitError(socket,e);}
   });
   socket.on('student:resume',async token=>{
     try{
-      const id=studentTokens.get(String(token||''));if(!id)throw Error('Student session expired. Please log in again.');
-      detachStudent(socket);studentSockets.set(socket.id,id);
-      socket.emit('student:granted',{});await sendHistory(socket);
+      const supplied=String(token||'');
+      if(!/^[0-9a-f]{64}$/.test(supplied)){
+        socket.emit('student:session-expired');
+        throw Error('Student session expired. Please log in again.');
+      }
+      const {rows}=await db.query(`SELECT u.id,u.username FROM student_sessions AS s
+        JOIN users AS u ON u.id=s.student_id
+        WHERE s.token_hash=$1 AND s.expires_at>NOW() AND u.role='student'`,
+        [hashStudentToken(supplied)]);
+      const user=rows[0];
+      if(!user){
+        socket.emit('student:session-expired');
+        throw Error('Student session expired. Please log in again.');
+      }
+      detachStudent(socket);
+      studentSockets.set(socket.id,user.id);
+      socket.emit('student:granted',{username:user.username});
+      await sendHistory(socket);
     }catch(e){emitError(socket,e);}
   });
   socket.on('student:history',async ()=>{try{await sendHistory(socket);}catch(e){emitError(socket,e);}});
-  socket.on('student:logout',token=>{studentTokens.delete(String(token||''));detachStudent(socket);studentSockets.delete(socket.id);socket.emit('student:logged-out');});
+  socket.on('student:logout',async token=>{
+    try{
+      const supplied=String(token||'');
+      if(/^[0-9a-f]{64}$/.test(supplied)){
+        await db.query('DELETE FROM student_sessions WHERE token_hash=$1',[hashStudentToken(supplied)]);
+      }
+      detachStudent(socket);studentSockets.delete(socket.id);
+      socket.emit('student:logged-out');
+    }catch(e){emitError(socket,e);}
+  });
   socket.on('teacher:create-room',async quizId=>{
     try{
       const teacherId=teacherOf(socket);if(!teacherId)throw Error('Sign in first.');
