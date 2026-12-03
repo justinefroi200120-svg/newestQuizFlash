@@ -6,6 +6,7 @@ const PDFDocument = require('pdfkit');
 const { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } = require('crypto');
 const { MongoClient } = require('mongodb');
 const {normalizeMode,maxPoints,awardPoints,modeLabel}=require('./scoring');
+const {PATCHES,TIERS,CORRECT_PER_PATCH,allocatePatches}=require('./rewards');
 const path = require('path');
 
 const app = express();
@@ -16,7 +17,7 @@ if(!process.env.MONGODB_URI){console.error('MONGODB_URI is required');process.ex
 const dbName=process.env.MONGODB_DB||'quizflash';
 if(!/^[a-zA-Z0-9_-]+$/.test(dbName)){console.error('Invalid database name');process.exit(1);}
 const client=new MongoClient(process.env.MONGODB_URI,{serverSelectionTimeoutMS:15000});
-const db=client.db(dbName),users=db.collection('users'),quizzes=db.collection('quizzes'),tokens=db.collection('auth_sessions'),attempts=db.collection('quiz_sessions'),results=db.collection('quiz_results');
+const db=client.db(dbName),users=db.collection('users'),quizzes=db.collection('quizzes'),tokens=db.collection('auth_sessions'),attempts=db.collection('quiz_sessions'),results=db.collection('quiz_results'),walls=db.collection('student_walls');
 app.get('/teacher',(_req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
 app.use(express.static(path.join(__dirname,'public')));
 async function initDb(){
@@ -108,7 +109,7 @@ function publish(room) {
   }
 }
 function stopTimers(room) { clearInterval(room.interval); clearTimeout(room.transitionTimeout); room.interval=null; room.transitionTimeout=null; }
-async function finish(room){if(room.busy)return;room.busy=true;stopTimers(room);room.reveal=true;room.transitioning=true;publish(room);try{await status(room,'completed');room.finished=true;publish(room);refreshHistory(room);}catch(e){console.error(e);for(const id of room.teacherSocketIds)io.to(id).emit('error-message','Completion save failed. Press Next to retry.');}finally{room.busy=false;}}
+async function finish(room){if(room.busy)return;room.busy=true;stopTimers(room);room.reveal=true;room.transitioning=true;publish(room);try{await status(room,'completed');room.finished=true;publish(room);refreshHistory(room);for(const p of room.players.values()){if(!p.socketId)continue;const socket=io.sockets.sockets.get(p.socketId);if(socket&&studentSockets.get(socket.id)===p.id)socket.emit('student:wall-changed');}}catch(e){console.error(e);for(const id of room.teacherSocketIds)io.to(id).emit('error-message','Completion save failed. Press Next to retry.');}finally{room.busy=false;}}
 function next(room) {
   if(sessions.get(room.code)!==room||room.finished)return;
   if(room.pending||room.busy){stopTimers(room);room.transitionTimeout=setTimeout(()=>next(room),100);return;}
@@ -183,6 +184,30 @@ async function sendHistory(socket){
  const safe=rows.map(r=>{const a=r.a,room=sessions.get(r.room_code);const revealed=!room||room.attemptId!==r.attempt_id||room.finished||room.currentQuestion>a.question_index||(room.currentQuestion===a.question_index&&room.reveal);return {...a,room_code:r.room_code,quiz_title:r.quiz_title,mode:normalizeMode(r.mode),correct_index:revealed?a.correct_index:null,awarded_points:revealed?a.awarded_points:null,review_available:revealed};});
  if(studentSockets.get(socket.id)===id)socket.emit('student:history',safe);
 }
+// Reconcile guaranteed collectible milestones from durable answers in completed attempts.
+async function sendWall(socket){
+ const id=studentSockets.get(socket.id);if(!id||teacherOf(socket))throw Error('Student login required.');
+ const counted=await results.aggregate([
+ {$match:{student_id:id,removed:{$ne:true}}},
+ {$lookup:{from:'quiz_sessions',localField:'attempt_id',foreignField:'id',as:'attempt'}},
+ {$match:{'attempt.status':'completed'}},
+ {$project:{n:{$size:{$filter:{input:{$ifNull:['$answers',[]]},as:'a',cond:{$gt:['$a.awarded_points',0]}}}}}},
+ {$group:{_id:null,correct:{$sum:'$n'}}}
+ ]).toArray();
+ const correct=counted[0]?.correct||0;
+ await walls.updateOne({_id:id},{$setOnInsert:{patches:[],version:0,created_at:new Date()}},{upsert:true}).catch(e=>{if(e.code!==11000)throw e;});
+ for(let retry=0;retry<12;retry++){
+ const wall=await walls.findOne({_id:id});if(!wall)throw Error('Wall unavailable.');
+ const fresh=allocatePatches(wall.patches,correct);let owned=wall.patches;
+ if(fresh.length){
+ const update=await walls.updateOne({_id:id,version:wall.version},{$push:{patches:{$each:fresh}},$inc:{version:1},$set:{updated_at:new Date()}});
+ if(!update.modifiedCount)continue;owned=owned.concat(fresh);
+ }
+ if(studentSockets.get(socket.id)!==id||teacherOf(socket))return;
+ socket.emit('student:wall-data',{correct,step:CORRECT_PER_PATCH,catalog:PATCHES,tiers:TIERS,owned,newlyEarned:fresh.map(p=>p.id)});return;
+ }
+ throw Error('Wall is busy. Refresh to try again.');
+}
 async function teacherHistory(socket,data){
  const id=teacherOf(socket);if(!id)throw Error('Teacher login required.');
  const page=Math.max(0,Math.min(100000,Math.floor(Number(data?.page)||0)));
@@ -204,6 +229,7 @@ async function exportHistory(socket,data){
  }
 }
 io.on('connection',socket=>{
+ socket.on('student:wall',async ()=>{try{await sendWall(socket);}catch(e){console.error('Wall request failed',e);socket.emit('student:wall-error','Unable to load Student Wall. Please refresh.');}});
  socket.on('teacher:history',async d=>{try{await teacherHistory(socket,d);}catch(e){emitError(socket,e);}});
  socket.on('teacher:history-export',async d=>{try{await exportHistory(socket,d);}catch(e){emitError(socket,e);}});
   socket.on('teacher:register',async data=>{
