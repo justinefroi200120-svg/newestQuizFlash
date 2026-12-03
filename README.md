@@ -19,3 +19,6 @@ QuizApp (classic) awards 1 point per correct answer. Quiz Speed awards round(50 
 
 ## v4.3 — QuestPatches
 Each 15 correct answers across completed attempts (either mode, excluding removed students) unlocks a free guaranteed random unowned patch. Base tier odds: Common 50%, Uncommon 25%, Rare 15%, Epic 8%, Legendary 2%. If a tier is exhausted, its probability is redistributed proportionally among remaining tiers. The initial catalog has 30 emoji-based placeholder patches. No purchases, duplicates or cash value. Rewards are privately stored in student_walls; optimistic version checks guard concurrent unlocks. Progress is derived from stored answers including older completed attempts and reconciled when signed in or after quiz completion. Interrupted/reset/closed attempts do not count. Custom patch artwork can be added later using stable IDs. Run npm test; live MongoDB/browser testing required.
+
+## v4.3.1 — Student Wall drawer
+A signed-in student has a fixed right-side Student Wall tab. Toggle the non-modal drawer with the tab, close button or Escape. Quiz join, start, reset, completion and close no longer control wall visibility. Rewards refresh without forcing the drawer open. Sign-out and lost authentication close and clear the wall. No database schema or reward changes.
