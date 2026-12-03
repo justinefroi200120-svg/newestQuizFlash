@@ -1,13 +1,13 @@
 {
   "name": "froiquest",
-  "version": "4.3.2",
+  "version": "4.4.0",
   "private": true,
   "description": "FroiQuest — live classroom quizzes with MongoDB and teacher-owned history",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "check": "node --check server.js",
-    "test": "node --test scoring.test.js rewards.test.js progress.test.js"
+    "test": "node --test scoring.test.js rewards.test.js progress.test.js recovery.test.js"
   },
   "engines": {
     "node": ">=20"

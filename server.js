@@ -8,6 +8,7 @@ const { MongoClient } = require('mongodb');
 const {normalizeMode,maxPoints,awardPoints,modeLabel}=require('./scoring');
 const {PATCHES,TIERS,CORRECT_PER_PATCH,allocatePatches}=require('./rewards');
 const {summarizeProgress}=require('./progress');
+const recovery=require('./recovery');
 const path = require('path');
 
 const app = express();
@@ -68,6 +69,11 @@ function hashStudentToken(token) {
 const teacherSockets = new Map(); // socket id -> teacher id
 const playerSockets = new Map(); // socket id -> {code, playerId}
 const studentSockets = new Map(); // socket id -> student id
+const recoveryLimit=recovery.makeLimiter(),studentLocks=new Map();
+async function withStudentLock(id,fn){const prev=studentLocks.get(id)||Promise.resolve();let release;const gate=new Promise(resolve=>{release=resolve;});const tail=prev.then(()=>gate);studentLocks.set(id,tail);await prev;try{return await fn();}finally{release();if(studentLocks.get(id)===tail)studentLocks.delete(id);}}
+function resetSecret(){return process.env.PASSWORD_RESET_SECRET||'';}
+function resetAllowed(user){return recovery.canIssue(user?.username,process.env.PASSWORD_RESET_TEACHERS||'',resetSecret());}
+function recoveryThrottle(socket,action,limit=10){if(!recoveryLimit(action+':global',300,60000)||!recoveryLimit(action+':ip:'+socket.handshake.address,120,60000)||!recoveryLimit(action+':socket:'+socket.id,limit,60000))throw Error('Too many requests. Please wait a minute and try again.');}
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newCode() {
   for (let tries = 0; tries < 1000; tries++) {
@@ -166,7 +172,9 @@ async function auth(socket,token) {
   detachStudent(socket);studentSockets.delete(socket.id);detachTeacher(socket);
   teacherSockets.set(socket.id,teacherId);
   for (const room of sessions.values()) if (room.teacherId===teacherId) room.teacherSocketIds.add(socket.id);
-  socket.emit('teacher:granted',{teacherId});
+  const teacherUser=await users.findOne({id:teacherId,role:'teacher'},{projection:{username:1}});
+  if(teacherOf(socket)!==teacherId)return;
+  socket.emit('teacher:granted',{teacherId,canResetPasswords:resetAllowed(teacherUser)});
   await sendDashboard(socket);
   for (const room of sessions.values()) if(room.teacherId===teacherId) socket.emit('update',view(room,true));
 }
@@ -233,6 +241,59 @@ async function exportHistory(socket,data){
  }
 }
 io.on('connection',socket=>{
+ socket.on('teacher:issue-reset',async data=>{
+   try{
+     recoveryThrottle(socket,'issue',5);
+     const teacherId=teacherOf(socket);if(!teacherId)throw Error('Teacher sign-in required.');
+     if(!recoveryLimit('issue:teacher:'+teacherId,10,600000))throw Error('Too many codes generated. Try again later.');
+     const current=await tokens.findOne({token_hash:hashStudentToken(data?.token),role:'teacher',user_id:teacherId,expires_at:{$gt:new Date()}});
+     const issuer=current?await users.findOne({id:teacherId,role:'teacher'}):null;
+     if(!resetAllowed(issuer)||teacherOf(socket)!==teacherId)throw Error('Your teacher account is not authorized for password recovery.');
+     const password=typeof data?.teacherPassword==='string'?data.teacherPassword:'';
+     if(!password||password.length>128||!verifyPassword(password,issuer))throw Error('Incorrect teacher password.');
+     if(data?.verified!==true)throw Error('Verify the student’s identity first.');
+     const username=recovery.normalizeStudent(data?.studentNumber);if(!recovery.validStudent(username))throw Error('Enter the student number.');
+     const student=await users.findOne({role:'student',username},{projection:{id:1,username:1}});
+     if(!student)throw Error('Student account not found.');
+     await withStudentLock(student.id,async()=>{
+       if(teacherOf(socket)!==teacherId||!socket.connected)throw Error('Teacher sign-in required.');
+       const now=new Date(),expires=new Date(now.getTime()+recovery.TTL_MS),issue=randomUUID(),code=recovery.resetCode();
+       const filter={id:student.id,role:'student',$or:[{reset_issued_at:{$exists:false}},{reset_issued_at:{$lte:new Date(now.getTime()-recovery.ISSUE_COOLDOWN_MS)}}]};
+       const updated=await users.updateOne(filter,{$set:{reset_issued_at:now,password_reset:{issue_id:issue,code_digest:recovery.digest(resetSecret(),student.id,issue,code),issued_at:now,expires_at:expires,failures:0,teacher_id:teacherId}},$push:{password_reset_audit:{$each:[{event:'issued',issue_id:issue,teacher_id:teacherId,at:now}],$slice:-100}}});
+       if(!updated.modifiedCount)throw Error('A code was recently issued. Wait 60 seconds before replacing it.');
+       if(teacherOf(socket)===teacherId&&socket.connected)socket.emit('teacher:reset-code',{studentNumber:student.username,code,expiresAt:expires.toISOString()});
+     });
+   }catch(e){socket.emit('teacher:reset-error',String(e.message||'Unable to issue code.'));}
+ });
+ socket.on('student:reset-password',async data=>{
+   const generic='Invalid, expired or used reset code. Ask your authorized teacher for a new code.';
+   try{
+     recoveryThrottle(socket,'verify',10);
+     if(teacherOf(socket)||studentSockets.has(socket.id))throw Error('Sign out before resetting a password.');
+     if(resetSecret().length<32)throw Error('Password recovery is not configured. Contact your teacher.');
+     const username=recovery.normalizeStudent(data?.studentNumber),code=typeof data?.code==='string'?data.code.trim():'',password=typeof data?.password==='string'?data.password:'';
+     if(!recovery.validStudent(username)||!/^\d{6}$/.test(code))throw Error(generic);
+     if(password.length<8||password.length>128||password!==data?.confirmPassword)throw Error('Enter matching passwords of 8–128 characters.');
+     if(!recoveryLimit('verify:student:'+username,15,600000))throw Error(generic);
+     const found=await users.findOne({role:'student',username},{projection:{id:1}});if(!found)throw Error(generic);
+     await withStudentLock(found.id,async()=>{
+       const user=await users.findOne({id:found.id,role:'student'}),r=user?.password_reset,now=new Date();
+       if(!r||r.expires_at<=now||r.failures>=recovery.MAX_FAILURES)throw Error(generic);
+       const codeDigest=recovery.digest(resetSecret(),user.id,r.issue_id,code);
+       const filter={id:user.id,role:'student','password_reset.issue_id':r.issue_id,'password_reset.expires_at':{$gt:now},'password_reset.failures':{$lt:recovery.MAX_FAILURES}};
+       if(!timingSafeEqual(Buffer.from(codeDigest,'hex'),Buffer.from(r.code_digest,'hex'))){
+         await users.updateOne(filter,{$inc:{'password_reset.failures':1}});throw Error(generic);
+       }
+       const pw=hashPassword(password),changed=await users.updateOne({...filter,'password_reset.code_digest':codeDigest},{$set:{...pw,password_changed_at:now},$unset:{password_reset:''},$inc:{password_version:1},$push:{password_reset_audit:{$each:[{event:'completed',issue_id:r.issue_id,teacher_id:r.teacher_id,at:now}],$slice:-100}}});
+       if(!changed.modifiedCount)throw Error(generic);
+       // Invalidate live sockets immediately. Version checks also reject any old token if deletion fails.
+       for(const [sid,id] of [...studentSockets])if(id===user.id){const old=io.sockets.sockets.get(sid);studentSockets.delete(sid);if(old){detachStudent(old);old.emit('student:session-expired');}}
+       try{await tokens.deleteMany({user_id:user.id,role:'student'});}catch(e){console.error('Old session cleanup failed; password version still invalidates tokens.',e);}
+       if(socket.connected)socket.emit('student:reset-success',{studentNumber:username});
+     });
+   }catch(e){socket.emit('student:reset-error',String(e.message||generic));}
+ });
+
  socket.on('student:wall',async ()=>{try{await sendWall(socket);}catch(e){console.error('Wall request failed',e);socket.emit('student:wall-error','Unable to load Student Wall. Please refresh.');}});
  socket.on('teacher:history',async d=>{try{await teacherHistory(socket,d);}catch(e){emitError(socket,e);}});
  socket.on('teacher:history-export',async d=>{try{await exportHistory(socket,d);}catch(e){emitError(socket,e);}});
@@ -286,7 +347,7 @@ io.on('connection',socket=>{
   });
   async function signInStudent(user){
     const newToken=randomBytes(32).toString('hex');
-    await tokens.insertOne({token_hash:hashStudentToken(newToken),user_id:user.id,role:'student',expires_at:new Date(Date.now()+30*86400000)});
+    await tokens.insertOne({token_hash:hashStudentToken(newToken),user_id:user.id,role:'student',password_version:user.password_version??0,expires_at:new Date(Date.now()+30*86400000)});
     if(!socket.connected)return;
     detachStudent(socket);detachTeacher(socket);studentSockets.set(socket.id,user.id);
     socket.emit('student:token',newToken);
@@ -309,9 +370,9 @@ io.on('connection',socket=>{
     try{
       const username=String(data?.studentNumber??data?.username??'').trim().toLowerCase();
       const password=String(data?.password||'');
-      const user=await users.findOne({role:'student',username});
-      if(password.length>128||!user||!verifyPassword(password,user))throw Error('Incorrect student number or password.');
-      await signInStudent(user);
+      const found=await users.findOne({role:'student',username},{projection:{id:1}});
+      if(!found||password.length>128)throw Error('Incorrect student number or password.');
+      await withStudentLock(found.id,async()=>{const user=await users.findOne({id:found.id,role:'student'});if(!user||!verifyPassword(password,user))throw Error('Incorrect student number or password.');await signInStudent(user);});
     }catch(e){emitError(socket,e);}
   });
   socket.on('student:resume',async token=>{
@@ -321,16 +382,16 @@ io.on('connection',socket=>{
         socket.emit('student:session-expired');
         throw Error('Student session expired. Please log in again.');
       }
-      const session=await tokens.findOne({token_hash:hashStudentToken(supplied),role:'student',expires_at:{$gt:new Date()}});
-      const user=session?await users.findOne({id:session.user_id,role:'student'}):null;
-      if(!user){
-        socket.emit('student:session-expired');
-        throw Error('Student session expired. Please log in again.');
-      }
-      detachStudent(socket);detachTeacher(socket);
-      studentSockets.set(socket.id,user.id);
-      socket.emit('student:granted',{username:user.username,studentNumber:user.student_number||user.username});
-      await sendHistory(socket);
+      const filter={token_hash:hashStudentToken(supplied),role:'student',expires_at:{$gt:new Date()}};
+      const found=await tokens.findOne(filter);
+      if(!found){socket.emit('student:session-expired');throw Error('Student session expired. Please log in again.');}
+      await withStudentLock(found.user_id,async()=>{
+        const session=await tokens.findOne({...filter,user_id:found.user_id}),user=session?await users.findOne({id:session.user_id,role:'student'}):null;
+        if(!user||(session.password_version??0)!==(user.password_version??0)){socket.emit('student:session-expired');throw Error('Student session expired. Please log in again.');}
+        if(!socket.connected)return;
+        detachStudent(socket);detachTeacher(socket);studentSockets.set(socket.id,user.id);
+        socket.emit('student:granted',{username:user.username,studentNumber:user.student_number||user.username});await sendHistory(socket);
+      });
     }catch(e){emitError(socket,e);}
   });
   socket.on('student:history',async ()=>{try{await sendHistory(socket);}catch(e){emitError(socket,e);}});
