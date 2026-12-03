@@ -1,38 +1,30 @@
-# Quiz Flash v3 — PostgreSQL + Student Accounts
+# FroiQuest — MongoDB
+Set Render env MONGODB_URI (private Atlas connection string), MONGODB_DB=quizflash, TEACHER_REGISTRATION_KEY (private random 16+ characters). Authorize Render outbound ranges in Atlas; grant readWrite on quizflash. Build npm install; start npm start; Node 20+. One instance only. Collections and indexes initialized automatically. /teacher for teachers, / for students.
+ 
+Accounts, saved quizzes, expiring hashed login tokens, attempt metadata, student answers and scores persist. Teacher Dashboard > Quiz History lists results with date in Philippine time, status, and per-attempt CSV/PDF exports. A reset creates a new attempt ID; removed students retain a marked record; joining creates zero-score history. Deleting a saved quiz does not erase results. Live timers and connections are in memory; a restart marks unfinished attempts interrupted, and does not restore live rooms. Student review shows latest 500 answers. 
 
-Teacher and student accounts, saved quizzes, and submitted answer history now use **PostgreSQL** instead of a local JSON file. Each teacher has isolated quiz libraries and independent live rooms. Students log in, enter room code and display name, then answer questions and review their history. Correct answers are not disclosed until the respective question ends. Offline participants remain on the leaderboard. Teacher participant removal, server-side scoring, PDF results, and connection protection remain available.
+Previous PostgreSQL records are NOT automatically migrated. Keep old database and export existing accounts, quizzes and answers before cutover. Old answer rows lack teacher ownership; do not guess ownership. Rotate previously exposed secrets. Backups, retention and rate limiting should be addressed before school-wide production use.
 
-## Render setup
+## Test checklist
+Two teachers and students: register, log in, restart and resume; create and save quiz; join, answer, reveal, finish, export; reset and repeat; close, restart, confirm history and teacher isolation; remove student, verify zero scores; simulate database failure; verify interrupted attempts. 
 
-1. Create a **Render Postgres** database (or use `render.yaml` via Render Blueprint; check actual pricing and free-tier availability in your Render dashboard).
-2. Create a Node web service pointing at this repository. Build command: `npm install`. Start command: `npm start`.
-3. Set `DATABASE_URL` to your database's **internal PostgreSQL URL** using the environment-variable settings. **Never commit the connection string**.
-4. If your provider requires TLS for the supplied URL, set `DATABASE_SSL=true`. Render internal database connections commonly do not require TLS.
-5. Deploy. On startup, tables and the index are created automatically. Open `/teacher` to register and log in as a teacher, then save a quiz and create a room. Student accounts and joining remain on `/`. Students must register/login before joining.
+## v4.0.1
+Student registration uses a unique student number (3–40 characters, at least one digit, letters/digits/dot/underscore/hyphen). Existing student usernames still work for login. Registration signs the student in automatically; the join form is hidden until authenticated and hidden again after a successful join. New results include the student number; earlier records are not backfilled. Teacher registration remains gated by a private 16+ character Render environment key.
 
-## Local development
+## v4.1.0
+FroiQuest branding and responsive student/teacher interface. Teacher workspace has Quiz library, Live rooms and Quiz history tabs, dashboard counts, a visual question builder with advanced JSON import, and live quiz progress. Existing accounts, data, socket events, and route paths are unchanged.
 
-Install Node.js 20+, run `npm install`, then set `DATABASE_URL` to a PostgreSQL connection string, and run `npm start`. The server exits with an error if PostgreSQL is not configured or unavailable.
+## v4.2 — Two quiz modes
+QuizApp (classic) awards 1 point per correct answer. Quiz Speed awards round(50 + 50 × remaining active milliseconds / question duration milliseconds), clamped to 50–100 for on-time correct answers. Incorrect, expired and unanswered questions earn zero. Both have countdown timers; pauses preserve exact remaining time. The saved quiz mode is copied into each attempt and stored with its maximum points. Old quizzes/results without mode remain QuizApp. Speed scores are based on the server's receipt time, not client timestamps. Save the quiz before creating a room. Run npm test for scoring unit tests. Browser/MongoDB end-to-end tests still required.
 
-## Operational notes
+## v4.3 — QuestPatches
+Each 15 correct answers across completed attempts (either mode, excluding removed students) unlocks a free guaranteed random unowned patch. Base tier odds: Common 50%, Uncommon 25%, Rare 15%, Epic 8%, Legendary 2%. If a tier is exhausted, its probability is redistributed proportionally among remaining tiers. The initial catalog has 30 emoji-based placeholder patches. No purchases, duplicates or cash value. Rewards are privately stored in student_walls; optimistic version checks guard concurrent unlocks. Progress is derived from stored answers including older completed attempts and reconciled when signed in or after quiz completion. Interrupted/reset/closed attempts do not count. Custom patch artwork can be added later using stable IDs. Run npm test; live MongoDB/browser testing required.
 
-- PostgreSQL persists **users, saved quizzes, and answered questions** across app restarts. Existing `data/store.json` is **not automatically migrated**; old teacher accounts and quizzes need manual import. Old password hashes use the same scrypt format but a migration tool is not included.
-- Active quiz rooms, timers, participation and scores still live **in application memory**. Deploy **one server instance only**, and do not expect active rooms to survive restarts, deploys, or free-service sleep. Historical submitted answers remain in PostgreSQL. A shared session database / Redis adapter is recommended for scaling.
-- Student answer history shows up to the latest 500 submitted answers. Scores in the leaderboard are live memory values, separate from the historical results.
-- Students must log in and explicitly re-enter their join code after each disconnection. Teacher removal blocks their **account** from rejoining that room (not just the display name).
-- Passwords are salted and hashed with Node's scrypt; auth tokens are kept in application memory and browser sessionStorage, so users must log in again after a server restart.
-- Student answer history is accessible to the student and only correct answers from completed/revealed questions are shown. Questions answered but not yet revealed are marked pending.
-- If the app has a public deployment, use HTTPS and implement stronger measures (rate limiting, durable server sessions, CSRF protections where applicable, audit logging, data retention policies, student privacy notice) before broad production use.
-- If previously registered users used the JSON-storage edition, those accounts will not automatically appear in PostgreSQL.
+## v4.3.1 — Student Wall drawer
+A signed-in student has a fixed right-side Student Wall tab. Toggle the non-modal drawer with the tab, close button or Escape. Quiz join, start, reset, completion and close no longer control wall visibility. Rewards refresh without forcing the drawer open. Sign-out and lost authentication close and clear the wall. No database schema or reward changes.
 
-## Smoke testing
+## v4.3.2 — Lifetime progress
+Supersedes the completed-attempt-only reward rule. Student Wall counts every durably saved correct answer, including attempts reset, closed, interrupted or marked removed; live unrevealed question answers are withheld until revealed or archived. QuizApp and Quiz Speed lifetime points are displayed separately. Each 15 correct answers still unlocks one unique weighted-rarity patch. The current room leaderboard resets for a new attempt, but historical scores and lifetime totals do not. Progress refreshes on reveal, next, completion, reset, close and login. Old saved answers are counted automatically without migration. Run npm test; live browser and MongoDB validation pending.
 
-Test with Teacher A, Teacher B, Student A and Student B using separate browsers/devices; verify room isolation, teacher login, saving quizzes, student history persistence after server restart, correct/wrong feedback after reveal, offline labels, re-entry after reconnection, and participant removal.
-
-## v3.1: Teacher-only entry and student review tab
-
-- Students visit `/`; the teacher login and registration form are not shown on this page. Teachers visit `/teacher` directly (for example, `https://your-app.onrender.com/teacher`). **The URL is not an authorization boundary**. The backend enforces a required registration key for all teacher account creation requests.
-- In the Render web service environment settings, set `TEACHER_REGISTRATION_KEY` to a long random secret **at least 16 characters**. Never publish this key in the app or commit it to Git. Only teachers approved by your administrator should receive it. If unset, teacher account creation is disabled; existing teachers can still log in.
-- Teacher registration form starts collapsed on `/teacher`; expand **Create a teacher account** to enter the teacher signup key.
-- Answer history is **closed by default** after student login. Click **Show My Answer History** to open the review and **Hide My Answer History** to collapse it. Refresh is inside the review. Historical answers continue to respect the question-reveal rule on the backend.
-- This is UI separation plus a server-side signup gate; consider invite-based provisioning and rate limiting before large public deployment.
+## v4.4 — Teacher-assisted password recovery
+Set Render environment PASSWORD_RESET_SECRET to an independent random secret of at least 32 characters. Without it, the feature is disabled. As of v4.4.1 every authenticated teacher can issue codes; they must re-enter their password and verify identity. No class roster exists, so all teachers can recover any student account. Keep TEACHER_REGISTRATION_KEY private and restrict teacher registration to trusted staff. PASSWORD_RESET_TEACHERS is no longer used. Six-digit codes use cryptographic randomness, HMAC protection, 10-minute expiry, maximum five incorrect attempts, 60-second per-student issuance cooldown, request throttles, and single-use atomic password replacement. The latest code replaces the old code. Students open Forgot password on the login page. Password version invalidates old tokens; live sessions are detached. Student IDs, history and collections are unchanged. Latest 100 issuance/completion audit events per student are stored on the user record without plaintext codes. Single-instance service assumed, as before. Live testing required.
