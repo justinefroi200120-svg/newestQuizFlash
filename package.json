@@ -1,6 +1,6 @@
 {
   "name": "froiquest",
-  "version": "4.4.0",
+  "version": "4.4.1",
   "private": true,
   "description": "FroiQuest — live classroom quizzes with MongoDB and teacher-owned history",
   "main": "server.js",

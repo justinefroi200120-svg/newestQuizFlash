@@ -72,7 +72,7 @@ const studentSockets = new Map(); // socket id -> student id
 const recoveryLimit=recovery.makeLimiter(),studentLocks=new Map();
 async function withStudentLock(id,fn){const prev=studentLocks.get(id)||Promise.resolve();let release;const gate=new Promise(resolve=>{release=resolve;});const tail=prev.then(()=>gate);studentLocks.set(id,tail);await prev;try{return await fn();}finally{release();if(studentLocks.get(id)===tail)studentLocks.delete(id);}}
 function resetSecret(){return process.env.PASSWORD_RESET_SECRET||'';}
-function resetAllowed(user){return recovery.canIssue(user?.username,process.env.PASSWORD_RESET_TEACHERS||'',resetSecret());}
+function resetAllowed(user){return recovery.canIssue(user,resetSecret());}
 function recoveryThrottle(socket,action,limit=10){if(!recoveryLimit(action+':global',300,60000)||!recoveryLimit(action+':ip:'+socket.handshake.address,120,60000)||!recoveryLimit(action+':socket:'+socket.id,limit,60000))throw Error('Too many requests. Please wait a minute and try again.');}
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newCode() {
@@ -172,7 +172,7 @@ async function auth(socket,token) {
   detachStudent(socket);studentSockets.delete(socket.id);detachTeacher(socket);
   teacherSockets.set(socket.id,teacherId);
   for (const room of sessions.values()) if (room.teacherId===teacherId) room.teacherSocketIds.add(socket.id);
-  const teacherUser=await users.findOne({id:teacherId,role:'teacher'},{projection:{username:1}});
+  const teacherUser=await users.findOne({id:teacherId,role:'teacher'},{projection:{username:1,role:1}});
   if(teacherOf(socket)!==teacherId)return;
   socket.emit('teacher:granted',{teacherId,canResetPasswords:resetAllowed(teacherUser)});
   await sendDashboard(socket);
@@ -248,7 +248,7 @@ io.on('connection',socket=>{
      if(!recoveryLimit('issue:teacher:'+teacherId,10,600000))throw Error('Too many codes generated. Try again later.');
      const current=await tokens.findOne({token_hash:hashStudentToken(data?.token),role:'teacher',user_id:teacherId,expires_at:{$gt:new Date()}});
      const issuer=current?await users.findOne({id:teacherId,role:'teacher'}):null;
-     if(!resetAllowed(issuer)||teacherOf(socket)!==teacherId)throw Error('Your teacher account is not authorized for password recovery.');
+     if(!resetAllowed(issuer)||teacherOf(socket)!==teacherId)throw Error('Password recovery requires a valid teacher account and a configured PASSWORD_RESET_SECRET.');
      const password=typeof data?.teacherPassword==='string'?data.teacherPassword:'';
      if(!password||password.length>128||!verifyPassword(password,issuer))throw Error('Incorrect teacher password.');
      if(data?.verified!==true)throw Error('Verify the student’s identity first.');

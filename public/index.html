@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10162c"><meta name="description" content="FroiQuest — interactive classroom quizzes"><title>FroiQuest | Learn. Challenge. Achieve.</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v=440"><script src="/socket.io/socket.io.js"></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10162c"><meta name="description" content="FroiQuest — interactive classroom quizzes"><title>FroiQuest | Learn. Challenge. Achieve.</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v=441"><script src="/socket.io/socket.io.js"></script></head>
 <body><main class="container">
 <header class="topbar">
  <div class="brand"><img src="/favicon.svg" alt="" width="44" height="44"><div><h1>Froi<span>Quest</span></h1><p>Learn. Challenge. Achieve.</p></div></div>
@@ -32,7 +32,7 @@
 <div id="wallContent"><div class="section-head wall-tools"><h3>My collection</h3><button id="wallRefresh" class="secondary">Refresh</button></div><p class="muted small">One guaranteed, randomly selected new patch per 15 saved correct answers, across both modes. Quiz resets do not remove progress. No purchases or duplicates. Only you can see your wall.</p><div id="wallOdds" class="rarity-odds"></div><p class="muted small">Odds are adjusted proportionally if you have collected every patch in a rarity tier.</p><div id="wallReveal" class="wall-reveal" role="status" aria-live="polite" hidden></div><div id="wallGallery" class="patch-grid"></div></div></aside>
 <section class="card auth-card" id="historyControl" hidden><div class="section-head"><div><span class="eyebrow">YOUR PROGRESS</span><h2>Answer history</h2></div><button id="toggleHistory" class="secondary" type="button" aria-controls="studentHistory" aria-expanded="false">Show My Answer History</button></div><section id="studentHistory" hidden><div class="row"><button id="refreshHistory" class="secondary">Refresh</button></div><p class="muted">Review completed questions and correct answers.</p><div id="historyItems" class="history-grid"></div></section></section>
 <div class="notice" id="notice" role="status" aria-live="polite">Ready.</div>
-<footer>FroiQuest <span>•</span> Learn. Challenge. Achieve. <span>•</span> v4.4</footer>
+<footer>FroiQuest <span>•</span> Learn. Challenge. Achieve. <span>•</span> v4.4.1</footer>
 </main><script>
 const $=id=>document.getElementById(id);
 const teacherRoute=window.location.pathname.replace(/\/$/,'')==='/teacher';
