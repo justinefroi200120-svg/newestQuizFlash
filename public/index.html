@@ -1,25 +1,36 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quiz Flash</title><link rel="stylesheet" href="styles.css"><script src="/socket.io/socket.io.js"></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10162c"><meta name="description" content="FroiQuest — interactive classroom quizzes"><title>FroiQuest | Learn. Challenge. Achieve.</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v=410"><script src="/socket.io/socket.io.js"></script></head>
 <body><main class="container">
-<header class="card"><h1>⚡ Quiz Flash</h1><p class="muted">Multiple teachers. Independent live quiz rooms. Real-time leaderboards.</p><div id="connection" class="status">Connecting…</div></header>
-<section class="card" id="loginPanel" hidden><h2>Teacher Login</h2><input id="username" placeholder="Username" autocomplete="username"><input id="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password"><button id="login">Log In</button><p class="muted">Teacher accounts and quizzes are stored privately in MongoDB.</p><details id="teacherSignUp"><summary>Create a teacher account (administrator approval required)</summary><p class="muted">Enter the teacher registration key supplied by the school administrator. This key is not your login password.</p><input id="teacherRegistrationKey" type="password" placeholder="Teacher registration key" autocomplete="off"><button id="register" class="secondary">Create Teacher Account</button></details></section>
-<section class="card" id="teacherPanel" hidden><div class="row"><h2>Teacher Dashboard</h2><button id="logout" class="secondary">Log Out</button></div><h3>Saved quizzes</h3><select id="savedQuizzes"><option value="">New quiz</option></select><input id="quizTitle" placeholder="Quiz title"><textarea id="questionsInput" rows="11" spellcheck="false" aria-label="Questions JSON"></textarea><div class="row"><button id="saveQuiz">Save Quiz</button><button id="newQuiz" class="secondary">New Quiz</button><button id="deleteQuiz" class="danger">Delete Saved Quiz</button><button id="createRoom">Create Live Room</button></div><p class="muted">Each room gets its own 6-character join code. Saved quizzes stay available after server restarts.</p><h3>My live rooms</h3><div id="rooms"></div><details id="teacherHistory"><summary>Quiz History — Scores and Dates</summary><p class="muted">Your saved quiz results. Dates shown in Philippine time.</p><div class="row"><button id="historyRefresh" class="secondary">Refresh</button><button id="historyPrev" class="secondary">Previous</button><button id="historyNext" class="secondary">Next</button></div><p id="historyPage" class="muted"></p><div id="teacherHistoryItems"></div></details></section>
-<section class="card" id="studentAuth"><h2>Student Account</h2>
-<div id="studentCredentials">
-<p class="muted">Create or log in to your personal account to save and review your answers.</p>
-<label for="studentUsername">Student Number</label><input id="studentUsername" placeholder="Enter your student number" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40">
-<input id="studentPassword" type="password" placeholder="Student password (8+ characters)" autocomplete="current-password">
-<div class="row"><button id="studentLogin">Log In</button><button id="studentRegister" class="secondary">Create Student Account</button></div>
-</div>
-<div class="row"><button id="studentLogout" class="secondary" hidden>Log Out</button></div>
-<p id="studentAccountStatus" class="muted">Not signed in.</p></section>
-<section class="card" id="historyControl" hidden><button id="toggleHistory" class="secondary" type="button" aria-controls="studentHistory" aria-expanded="false">Show My Answer History</button><section id="studentHistory" hidden><div class="row"><h2>My Answer History</h2><button id="refreshHistory" class="secondary">Refresh</button></div><p class="muted">Review completed questions, including your selected answer and the correct answer. Results are hidden until the question ends.</p><div id="historyItems"></div></section></section>
-<section class="card" id="studentPanel" hidden><h2>Join a Quiz</h2><input id="joinCode" placeholder="6-character room code" maxlength="6" autocapitalize="characters"><input id="studentName" placeholder="Your name" maxlength="30"><button id="join">Join Quiz</button><div id="studentStatus" class="muted"></div></section>
-<section class="card" id="quizPanel" hidden><div class="row"><h2 id="quizTitleLive">Quiz</h2><span id="participants" class="pill"></span></div><p id="counter" class="muted"></p><h3 id="questionTitle">Waiting for teacher…</h3><div id="timer" class="timer">--</div><div id="choices"></div><p id="result" aria-live="polite"></p><h3>Live leaderboard</h3><div id="leaderboard"></div></section>
-<div class="card muted" id="notice" role="status" aria-live="polite">Ready.</div>
+<header class="topbar">
+ <div class="brand"><img src="/favicon.svg" alt="" width="44" height="44"><div><h1>Froi<span>Quest</span></h1><p>Learn. Challenge. Achieve.</p></div></div>
+ <div class="topright"><span id="portalLabel" class="portal-label">Student portal</span><div id="connection" class="status" role="status">Connecting…</div></div>
+</header>
+<section class="hero" id="welcome"><div class="hero-content"><span class="eyebrow" id="welcomeLabel">YOUR LEARNING SPACE</span><h2 id="welcomeTitle">Ready for your next challenge?</h2><p id="welcomeText">Join live classroom quizzes, test your knowledge and track your progress.</p></div><div class="hero-art" aria-hidden="true"><svg viewBox="0 0 180 150"><circle cx="90" cy="75" r="60" fill="none" stroke="#bcb0ff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="90" cy="75" r="47" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".2"/><path d="M98 20 53 84h34l-6 46 48-68H95z" fill="#8cf1c8"/><path d="M33 24v18m-9-9h18M149 105v18m-9-9h18" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle cx="145" cy="34" r="4" fill="#8cf1c8"/><circle cx="28" cy="112" r="3" fill="#a8a4ca"/></svg></div></section>
+<section class="card auth-card" id="loginPanel" hidden><span class="eyebrow">TEACHER ACCESS</span><h2>Welcome, teacher</h2><p class="muted">Sign in to manage your quizzes and student results.</p><label for="username">Username</label><input id="username" placeholder="Enter your username" autocomplete="username"><label for="password">Password</label><input id="password" type="password" placeholder="Enter your password" autocomplete="current-password"><button id="login" class="wide">Sign in</button><details id="teacherSignUp"><summary>Create a teacher account</summary><p class="muted">Administrator approval required. Use the username and password above, plus your private registration key below.</p><label for="teacherRegistrationKey">Registration key</label><input id="teacherRegistrationKey" type="password" placeholder="Teacher registration key" autocomplete="off"><button id="register" class="secondary wide">Create teacher account</button></details></section>
+<section class="card" id="teacherPanel" hidden>
+ <div class="section-head"><div><span class="eyebrow">WORKSPACE</span><h2>Teacher dashboard</h2><p class="muted">Create, host and review your classroom quizzes.</p></div><button id="logout" class="secondary">Sign out</button></div>
+ <div class="stats"><div><span>Saved quizzes</span><strong id="statQuizzes">0</strong></div><div><span>Active rooms</span><strong id="statRooms">0</strong></div><div><span>Room participants</span><strong id="statParticipants">0</strong></div></div>
+ <nav class="tabs" aria-label="Teacher workspace"><button type="button" data-tab="library" aria-pressed="true">Quiz library</button><button type="button" data-tab="live" aria-pressed="false">Live rooms</button><button type="button" data-tab="history" aria-pressed="false">Quiz history</button></nav>
+ <div id="libraryPane"><div class="section-head"><div><h3>Quiz builder</h3><p class="muted">Choose a saved quiz or create one question at a time.</p></div><button id="newQuiz" class="secondary">+ New quiz</button></div><div class="field-grid"><div><label for="savedQuizzes">Saved quizzes</label><select id="savedQuizzes"><option value="">New quiz</option></select></div><div><label for="quizTitle">Quiz title</label><input id="quizTitle" placeholder="e.g. Basic Statistics"></div></div>
+ <div id="questionBuilder"></div><div class="row"><button id="addQuestion" class="secondary">+ Add question</button></div>
+ <details class="advanced" id="jsonDetails"><summary>Advanced • edit or import JSON</summary><p class="muted">Paste quiz JSON and apply it to the builder.</p><textarea id="questionsInput" rows="11" spellcheck="false" aria-label="Questions JSON"></textarea><button id="applyJson" class="secondary">Apply JSON</button></details>
+ <div class="row form-actions"><button id="saveQuiz">Save quiz</button><button id="createRoom" class="accent">Create live room</button><button id="deleteQuiz" class="danger">Delete saved quiz</button></div><p class="muted small">Saved quizzes are stored in your account. Live rooms have a unique six-character join code.</p></div>
+ <div id="livePane" hidden><div class="section-head"><div><h3>My live rooms</h3><p class="muted">Manage active quizzes and view your students' progress.</p></div></div><div id="rooms"></div></div>
+ <div id="historyPane" hidden><details id="teacherHistory"><summary>Quiz history — scores and dates</summary><p class="muted">Your saved quiz results. Dates are shown in Philippine time.</p><div class="row"><button id="historyRefresh" class="secondary">Refresh</button><button id="historyPrev" class="secondary">Previous</button><button id="historyNext" class="secondary">Next</button></div><p id="historyPage" class="muted"></p><div id="teacherHistoryItems" class="history-grid"></div></details></div>
+</section>
+<section class="card auth-card" id="studentAuth"><div class="section-head"><div><span class="eyebrow">STUDENT ACCESS</span><h2 id="studentHeading">Your student account</h2></div><button id="studentLogout" class="secondary" hidden>Sign out</button></div>
+<div id="studentCredentials"><p class="muted">Sign in or create an account to save your quiz progress.</p><label for="studentUsername">Student number</label><input id="studentUsername" placeholder="Enter your student number" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"><label for="studentPassword">Password</label><input id="studentPassword" type="password" placeholder="At least 8 characters" autocomplete="current-password"><div class="auth-actions"><button id="studentLogin">Sign in</button><button id="studentRegister" class="secondary">Create account</button></div></div>
+<p id="studentAccountStatus" class="muted account-status">Not signed in.</p></section>
+<section class="card auth-card" id="studentPanel" hidden><span class="eyebrow">LIVE QUIZ</span><h2>Join a quiz</h2><p class="muted">Enter the code your teacher shared with you.</p><label for="joinCode">Room code</label><input id="joinCode" class="code-input" placeholder="ABC123" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false"><label for="studentName">Your display name</label><input id="studentName" placeholder="Enter your name" maxlength="30"><button id="join" class="wide accent">Join quiz →</button><div id="studentStatus" class="muted"></div></section>
+<section class="card quiz-card" id="quizPanel" hidden><div class="section-head"><div><span class="eyebrow" id="quizState">LIVE QUIZ</span><h2 id="quizTitleLive">Quiz</h2><p id="counter" class="muted"></p></div><span id="participants" class="pill"></span></div><div class="quiz-meta"><span id="questionProgress" class="muted">Waiting to start</span><div id="timer" class="timer">--</div></div><div class="progress-track"><div id="progressFill"></div></div><h3 id="questionTitle" class="question-title">Waiting for teacher…</h3><div id="choices" class="choice-grid"></div><p id="result" aria-live="polite"></p><div class="leaderboard-head"><h3>Leaderboard</h3><span class="eyebrow">LIVE RANKINGS</span></div><div id="leaderboard"></div></section>
+<section class="card auth-card" id="historyControl" hidden><div class="section-head"><div><span class="eyebrow">YOUR PROGRESS</span><h2>Answer history</h2></div><button id="toggleHistory" class="secondary" type="button" aria-controls="studentHistory" aria-expanded="false">Show My Answer History</button></div><section id="studentHistory" hidden><div class="row"><button id="refreshHistory" class="secondary">Refresh</button></div><p class="muted">Review completed questions and correct answers.</p><div id="historyItems" class="history-grid"></div></section></section>
+<div class="notice" id="notice" role="status" aria-live="polite">Ready.</div>
+<footer>FroiQuest <span>•</span> Learn. Challenge. Achieve. <span>•</span> v4.1</footer>
 </main><script>
 const $=id=>document.getElementById(id);
 const teacherRoute=window.location.pathname.replace(/\/$/,'')==='/teacher';
+document.body.classList.add(teacherRoute?'teacher-route':'student-route');
+if(teacherRoute){$('portalLabel').textContent='Teacher portal';$('welcomeLabel').textContent='YOUR CLASSROOM, CONNECTED';$('welcomeTitle').textContent='Make learning a little more exciting.';$('welcomeText').textContent='Build quizzes, run live sessions and keep every result in one place.';}
 $('loginPanel').hidden=!teacherRoute;
 $('studentAuth').hidden=teacherRoute;
 $('studentPanel').hidden=true;
@@ -30,8 +41,8 @@ let teacher=false,joined=false,roomCode='',activeTeacherRoom='',selectedQuiz='',
 const sample=[{text:'What is the capital of the Philippines?',choices:['Cebu','Davao','Manila','Baguio'],correct:2,timeLimit:15},{text:'What is 5 × 6?',choices:['11','30','25','60'],correct:1,timeLimit:10}];
 function notice(msg){$('notice').textContent=msg;}
 function setConnection(online){$('connection').textContent=online?'● Connected':'● Disconnected — quiz locked; re-enter room code';$('connection').className='status '+(online?'good':'bad');}
-function clearStudent(){joined=false;roomCode='';answered=false;selectedAnswer=null;questionIndex=-1;lastQuestionSignature='';$('quizPanel').hidden=!teacher;$('studentPanel').hidden=teacherRoute||!studentLoggedIn;$('studentStatus').textContent='';$('joinCode').disabled=false;$('studentName').disabled=false;$('choices').replaceChildren();$('result').textContent='';}
-function switchTeacher(active){teacher=active;$('loginPanel').hidden=active||!teacherRoute;$('teacherPanel').hidden=!active;$('quizPanel').hidden=!active&&!joined;$('studentPanel').hidden=active||teacherRoute||!studentLoggedIn||joined;}
+function clearStudent(){$('studentHeading').textContent=studentLoggedIn?'Account connected':'Your student account';$('welcome').hidden=teacher||studentLoggedIn;$('historyControl').hidden=teacherRoute||!studentLoggedIn;joined=false;roomCode='';answered=false;selectedAnswer=null;questionIndex=-1;lastQuestionSignature='';$('quizPanel').hidden=!teacher;$('studentPanel').hidden=teacherRoute||!studentLoggedIn;$('studentStatus').textContent='';$('joinCode').disabled=false;$('studentName').disabled=false;$('choices').replaceChildren();$('result').textContent='';}
+function switchTeacher(active){teacher=active;$('welcome').hidden=active;if(active)showTeacherTab(teacherTab);$('loginPanel').hidden=active||!teacherRoute;$('teacherPanel').hidden=!active;$('quizPanel').hidden=!(active&&teacherTab==='live'&&snapshots.has(activeTeacherRoom))&&!joined;$('studentPanel').hidden=active||teacherRoute||!studentLoggedIn||joined;}
 function emitLogin(event){if(!teacherRoute)return;socket.emit('teacher:'+event,{username:$('username').value.trim(),password:$('password').value,...(event==='register'?{registrationKey:$('teacherRegistrationKey').value}:{})});}
 $('register').onclick=()=>emitLogin('register');$('login').onclick=()=>emitLogin('login');
 $('logout').onclick=()=>{socket.emit('teacher:logout',token);sessionStorage.removeItem('teacherToken');token=null;activeTeacherRoom='';snapshots.clear();switchTeacher(false);clearStudent();$('studentPanel').hidden=teacherRoute;$('teacherHistory').open=false;$('teacherHistoryItems').replaceChildren();};
@@ -42,10 +53,54 @@ function closeHistory(){$('studentHistory').hidden=true;$('toggleHistory').textC
 $('toggleHistory').onclick=()=>{const show=$('studentHistory').hidden;$('studentHistory').hidden=!show;$('toggleHistory').textContent=show?'Hide My Answer History':'Show My Answer History';$('toggleHistory').setAttribute('aria-expanded',String(show));if(show&&socket.connected)socket.emit('student:history');};
 $('refreshHistory').onclick=()=>socket.emit('student:history');
 $('join').onclick=()=>{if(!studentLoggedIn){notice('Log in to your student account before joining.');return;}if(!socket.connected){notice('No connection. Connect to the internet and try again.');return;}socket.emit('join',{code:$('joinCode').value,name:$('studentName').value});};
-$('questionsInput').value=JSON.stringify(sample,null,2);
-$('savedQuizzes').onchange=()=>{selectedQuiz=$('savedQuizzes').value;const q=quizzes.find(x=>x.id===selectedQuiz);if(q){$('quizTitle').value=q.title;$('questionsInput').value=JSON.stringify(q.questions,null,2);}else{$('quizTitle').value='';$('questionsInput').value=JSON.stringify(sample,null,2);}};
+let teacherTab='library';
+function showTeacherTab(tab){
+ teacherTab=tab;
+ for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));
+ $('libraryPane').hidden=tab!=='library';$('livePane').hidden=tab!=='live';$('historyPane').hidden=tab!=='history';
+ if(tab==='history'){$('teacherHistory').open=true;historyPage=0;requestHistory();}
+ if(tab==='live'&&teacher)renderTeacherRoom();else $('quizPanel').hidden=true;
+}
+for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>showTeacherTab(b.dataset.tab);
+let draft=structuredClone(sample);
+function syncJson(){$('questionsInput').value=JSON.stringify(draft,null,2);}
+function field(label,value,onInput,options={}){
+ const wrapper=el('label',undefined,'builder-field');wrapper.append(el('span',label));
+ const input=document.createElement(options.multiline?'textarea':'input');
+ input.value=value; if(!options.multiline)input.type=options.type||'text';
+ if(options.maxLength)input.maxLength=options.maxLength;
+ if(options.min!==undefined)input.min=options.min;if(options.max!==undefined)input.max=options.max;
+ if(options.multiline)input.rows=2;
+ input.oninput=()=>{onInput(input.value);syncJson();};wrapper.append(input);return wrapper;
+}
+function renderBuilder(){
+ const root=$('questionBuilder');root.replaceChildren();
+ draft.forEach((q,i)=>{
+  const card=el('article',undefined,'builder-card');const head=el('div',undefined,'section-head');
+  head.append(el('strong','Question '+(i+1)),button('Remove',()=>{if(draft.length>1){draft.splice(i,1);syncJson();renderBuilder();}},'danger small-button'));card.append(head);
+  card.append(field('Question text',q.text,v=>q.text=v,{multiline:true,maxLength:1000}));
+  const grid=el('div',undefined,'builder-options');
+  q.choices.forEach((c,j)=>{
+   const wrap=el('div',undefined,'builder-choice');const radio=document.createElement('input');radio.type='radio';radio.name='correct-'+i;radio.checked=q.correct===j;radio.setAttribute('aria-label','Mark option '+(j+1)+' correct');radio.onchange=()=>{q.correct=j;syncJson();};
+   const f=field('Option '+String.fromCharCode(65+j),c,v=>q.choices[j]=v,{maxLength:300});
+   wrap.append(radio,f);
+   if(q.choices.length>2)wrap.append(button('×',()=>{q.choices.splice(j,1);q.correct=q.correct===j?0:q.correct>j?q.correct-1:q.correct;syncJson();renderBuilder();},'secondary small-button'));
+   grid.append(wrap);
+  });
+  card.append(el('p','Select the radio button beside the correct answer.','muted small'),grid);
+  const settings=el('div',undefined,'row');settings.append(field('Time limit (seconds)',q.timeLimit,v=>q.timeLimit=Number(v),{type:'number',min:5,max:300}));
+  if(q.choices.length<6)settings.append(button('+ Add option',()=>{q.choices.push('');syncJson();renderBuilder();},'secondary'));
+  card.append(settings);root.append(card);
+ });
+}
+function loadDraft(questions){draft=structuredClone(questions);syncJson();renderBuilder();}
+$('addQuestion').onclick=()=>{if(draft.length>=100){notice('Maximum 100 questions.');return;}draft.push({text:'',choices:['','','',''],correct:0,timeLimit:20});syncJson();renderBuilder();};
+function readJson(){const q=JSON.parse($('questionsInput').value);if(!Array.isArray(q)||q.length<1||q.length>100||!q.every(x=>x&&typeof x.text==='string'&&Array.isArray(x.choices)&&x.choices.length>=2&&x.choices.length<=6&&x.choices.every(c=>typeof c==='string')&&Number.isInteger(x.correct)&&x.correct>=0&&x.correct<x.choices.length&&Number.isInteger(x.timeLimit)&&x.timeLimit>=5&&x.timeLimit<=300))throw Error('Use 1–100 questions with text, 2–6 choices, correct index and a time limit of 5–300 seconds.');return q;}
+$('applyJson').onclick=()=>{try{loadDraft(readJson());notice('Quiz JSON applied.');}catch(e){notice('Invalid JSON: '+e.message);}};
+loadDraft(sample);
+$('savedQuizzes').onchange=()=>{selectedQuiz=$('savedQuizzes').value;const q=quizzes.find(x=>x.id===selectedQuiz);if(q){$('quizTitle').value=q.title;loadDraft(q.questions);}else{$('quizTitle').value='';loadDraft(sample);}};
 $('newQuiz').onclick=()=>{$('savedQuizzes').value='';$('savedQuizzes').onchange();};
-$('saveQuiz').onclick=()=>{try{const questions=JSON.parse($('questionsInput').value);socket.emit('teacher:save-quiz',{id:selectedQuiz||null,title:$('quizTitle').value,questions});}catch(e){notice('Invalid JSON: '+e.message);}};
+$('saveQuiz').onclick=()=>{try{const questions=readJson();socket.emit('teacher:save-quiz',{id:selectedQuiz||null,title:$('quizTitle').value,questions});}catch(e){notice('Invalid JSON: '+e.message);}};
 $('deleteQuiz').onclick=()=>{if(selectedQuiz&&confirm('Delete this saved quiz?'))socket.emit('teacher:delete-quiz',selectedQuiz);};
 $('createRoom').onclick=()=>{if(!selectedQuiz){notice('Select a saved quiz first.');return;}socket.emit('teacher:create-room',selectedQuiz);};
 function el(tag,text,className){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;}
@@ -67,10 +122,10 @@ socket.on('teacher:history-data',data=>{
 });
 socket.on('teacher:history-csv',csv=>{if(!teacher)return;const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='quiz-results.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 socket.on('answer:retry',d=>{if(!teacher&&joined&&questionIndex===d.question){answered=false;selectedAnswer=null;if(lastStudentSnapshot)render(lastStudentSnapshot,false);}});
-function updateDashboard(data){quizzes=data.quizzes;rooms=data.rooms;const select=$('savedQuizzes');const preserve=selectedQuiz;select.replaceChildren(new Option('New quiz',''));for(const q of quizzes)select.add(new Option(q.title,q.id));if(quizzes.some(q=>q.id===preserve)){select.value=preserve;}else{selectedQuiz='';select.value='';}renderRooms();}
-function renderRooms(){const root=$('rooms');root.replaceChildren();if(!rooms.length)root.append(el('p','No live rooms yet.','muted'));for(const r of rooms){const wrap=el('article',undefined,'room');wrap.append(el('h3',`${r.title} — ${r.code}`),el('p',`${r.participants} enrolled • ${r.finished?'Finished':r.started?'In progress':'Waiting'}`,'muted'));const actions=el('div',undefined,'row');actions.append(button('View',()=>{activeTeacherRoom=r.code;renderRooms();renderTeacherRoom();}),button('Start',()=>command(r.code,'start')),button('Pause / Resume',()=>command(r.code,'pause'),'secondary'),button('Reveal',()=>command(r.code,'reveal'),'secondary'),button('Next',()=>command(r.code,'next')),button('Reset',()=>command(r.code,'reset'),'secondary'),button('Download PDF',()=>command(r.code,'pdf'),'secondary'),button('Close Room',()=>{if(confirm('Close room '+r.code+'?'))socket.emit('teacher:close-room',r.code);},'danger'));wrap.append(actions);if(r.code===activeTeacherRoom)wrap.classList.add('active');root.append(wrap);}}
+function updateDashboard(data){quizzes=data.quizzes;rooms=data.rooms;$('statQuizzes').textContent=quizzes.length;$('statRooms').textContent=rooms.filter(r=>!r.finished).length;$('statParticipants').textContent=rooms.reduce((n,r)=>n+r.participants,0);const select=$('savedQuizzes');const preserve=selectedQuiz;select.replaceChildren(new Option('New quiz',''));for(const q of quizzes)select.add(new Option(q.title,q.id));if(quizzes.some(q=>q.id===preserve)){select.value=preserve;}else{selectedQuiz='';select.value='';}renderRooms();}
+function renderRooms(){const root=$('rooms');root.replaceChildren();if(!rooms.length)root.append(el('p','No live rooms yet. Create one from your quiz library.','empty-state'));for(const r of rooms){const wrap=el('article',undefined,'room');wrap.append(el('h3',`${r.title} — ${r.code}`),el('p',`${r.participants} enrolled • ${r.finished?'Finished':r.started?'In progress':'Waiting'}`,'muted'));const actions=el('div',undefined,'row');actions.append(button('View',()=>{activeTeacherRoom=r.code;renderRooms();renderTeacherRoom();}),button('Start',()=>command(r.code,'start')),button('Pause / Resume',()=>command(r.code,'pause'),'secondary'),button('Reveal',()=>command(r.code,'reveal'),'secondary'),button('Next',()=>command(r.code,'next')),button('Reset',()=>command(r.code,'reset'),'secondary'),button('Download PDF',()=>command(r.code,'pdf'),'secondary'),button('Close Room',()=>{if(confirm('Close room '+r.code+'?'))socket.emit('teacher:close-room',r.code);},'danger'));wrap.append(actions);if(r.code===activeTeacherRoom)wrap.classList.add('active');root.append(wrap);}}
 function command(code,action){socket.emit('teacher:command',{code,action});}
-function renderTeacherRoom(){const s=snapshots.get(activeTeacherRoom);$('quizPanel').hidden=!s;if(s)render(s,true);}
+function renderTeacherRoom(){if(teacherTab!=='live'){ $('quizPanel').hidden=true;return;}const s=snapshots.get(activeTeacherRoom);$('quizPanel').hidden=!s;if(s)render(s,true);}
 function renderLeaderboard(items,isTeacher,code){
  const root=$('leaderboard');root.replaceChildren();
  if(!items.length){root.append(el('p','No students yet.','muted'));return;}
@@ -79,26 +134,30 @@ function renderLeaderboard(items,isTeacher,code){
    row.append(el('span',`#${i+1} ${p.name} — ${p.score} point${p.score===1?'':'s'}${p.connected?' 🟢 Online':' 🔴 Offline'}`));
    if(isTeacher&&p.id){
      row.append(button('Remove',()=>{
-       if(confirm(`Remove ${p.name} from room ${code}? Their score will be removed and they cannot rejoin using the same name.`))
+       if(confirm(`Remove ${p.name} from room ${code}? They cannot rejoin this room. Their historical score will remain marked as removed.`))
          socket.emit('teacher:remove-participant',{code,playerId:p.id});
      },'danger remove-participant'));
    }
    root.append(row);
  });
 }
-function render(s,isTeacher){if(isTeacher&&s.code!==activeTeacherRoom)return;if(!isTeacher&&(!joined||s.code!==roomCode))return;
+function render(s,isTeacher){if(isTeacher&&(teacherTab!=='live'||s.code!==activeTeacherRoom))return;if(!isTeacher&&(!joined||s.code!==roomCode))return;
  $('quizPanel').hidden=false;$('quizTitleLive').textContent=s.title+' — '+s.code;
  $('participants').textContent=`${s.participantCount} participants`;$('counter').textContent=`${s.connectedCount} connected • ${s.participantCount-s.connectedCount} disconnected`;
- $('timer').textContent=s.timeLeft+'s'+(s.paused?' (PAUSED)':'');
+ $('timer').textContent=s.started&&!s.finished?s.timeLeft+'s'+(s.paused?' • paused':''):'—';
+ $('timer').classList.toggle('urgent',s.started&&!s.finished&&s.timeLeft<=5);
+ $('quizState').textContent=s.finished?'COMPLETED':s.started?'LIVE QUIZ':'WAITING ROOM';
+ $('questionProgress').textContent=s.finished?'Quiz complete':s.started?'Question '+(s.currentQuestion+1)+' of '+s.totalQuestions:'Waiting to start';
+ $('progressFill').style.width=(s.finished?100:Math.max(0,(s.currentQuestion+1)/Math.max(1,s.totalQuestions)*100))+'%';
  renderLeaderboard(s.leaderboard,isTeacher,s.code);
- if(!s.question){$('questionTitle').textContent=s.finished?'Quiz complete!':'Waiting for teacher…';$('choices').replaceChildren();return;}
- $('questionTitle').textContent=`Question ${s.currentQuestion+1} of ${s.totalQuestions}: ${s.question.text}`;
+ if(s.finished||!s.question){$('questionTitle').textContent=s.finished?'Quiz complete!':'Waiting for your teacher to start…';if(s.finished)$('result').textContent='Your results have been saved.';$('choices').replaceChildren();return;}
+ $('questionTitle').textContent=s.question.text;
  if(questionIndex!==s.currentQuestion || lastQuestionSignature!==s.code){questionIndex=s.currentQuestion;lastQuestionSignature=s.code;answered=false;selectedAnswer=null;$('result').textContent='';}
  const root=$('choices');root.replaceChildren();
- s.question.choices.forEach((choice,i)=>{const label=choice+(s.reveal&&!isTeacher&&s.correctAnswer===i?' ✅':'');const b=button(label,()=>{
+ s.question.choices.forEach((choice,i)=>{const label=choice;const b=button(label,()=>{
    if(!socket.connected||!joined||answered||s.reveal||s.paused||s.transitioning||s.finished||s.timeLeft<=0)return;
-   answered=true;selectedAnswer=i;socket.emit('answer',i);$('result').textContent='Submitting answer…';root.querySelectorAll('button').forEach(b=>b.disabled=true);
- },'choice');b.disabled=isTeacher||!socket.connected||!joined||answered||s.reveal||s.paused||s.transitioning||s.finished||s.timeLeft<=0;root.append(b);});
+   answered=true;selectedAnswer=i;root.querySelectorAll('.choice').forEach((choice,j)=>choice.classList.toggle('selected',j===i));socket.emit('answer',i);$('result').textContent='Submitting answer…';root.querySelectorAll('button').forEach(b=>b.disabled=true);
+ },'choice');b.replaceChildren(el('span',String.fromCharCode(65+i),'choice-letter'),el('span',label,'choice-text'));if(!isTeacher&&selectedAnswer===i)b.classList.add('selected');if(s.reveal&&!isTeacher&&s.correctAnswer===i)b.classList.add('correct');if(s.reveal&&!isTeacher&&selectedAnswer===i&&s.correctAnswer!==i)b.classList.add('incorrect');b.disabled=isTeacher||!socket.connected||!joined||answered||s.reveal||s.paused||s.transitioning||s.finished||s.timeLeft<=0;root.append(b);});
  if(s.reveal){
    if(isTeacher)$('result').textContent='Answers are hidden on the teacher screen.';
    else if(!answered || selectedAnswer===null)$('result').textContent='Time is up — no answer submitted.';
@@ -112,7 +171,7 @@ socket.on('connect',()=>{setConnection(true);if(teacherRoute&&token)socket.emit(
 socket.on('disconnect',lockOnDisconnect);
 window.addEventListener('offline',lockOnDisconnect);
 socket.on('student:token',t=>{studentToken=t;localStorage.setItem('studentToken',t);sessionStorage.removeItem('studentToken');});
-socket.on('student:granted',data=>{if(teacherRoute)return;studentLoggedIn=true;$('studentPanel').hidden=joined;closeHistory();$('historyControl').hidden=false;$('studentCredentials').hidden=true;$('studentLogout').hidden=false;$('studentUsername').value='';$('studentPassword').value='';$('studentAccountStatus').textContent='Signed in'+(data.studentNumber?' · Student Number: '+data.studentNumber:'')+'. Enter the room code to join.';notice('Student account ready.');});
+socket.on('student:granted',data=>{if(teacherRoute)return;studentLoggedIn=true;$('welcome').hidden=true;$('studentHeading').textContent='Account connected';$('studentPanel').hidden=joined;closeHistory();$('historyControl').hidden=false;$('studentCredentials').hidden=true;$('studentLogout').hidden=false;$('studentUsername').value='';$('studentPassword').value='';$('studentAccountStatus').textContent='Signed in'+(data.studentNumber?' · Student Number: '+data.studentNumber:'')+'. Enter the room code to join.';notice('Student account ready.');});
 socket.on('student:session-expired',()=>{if(teacherRoute)return;studentToken=null;studentLoggedIn=false;localStorage.removeItem('studentToken');sessionStorage.removeItem('studentToken');clearStudent();closeHistory();$('historyControl').hidden=true;$('studentCredentials').hidden=false;$('studentLogout').hidden=true;$('studentAccountStatus').textContent='Session expired. Please log in again.';});
 socket.on('student:message',notice);
 socket.on('student:logged-out',()=>{studentLoggedIn=false;});
@@ -122,7 +181,7 @@ socket.on('teacher:granted',()=>{if(!teacherRoute)return;switchTeacher(true);if(
 socket.on('teacher:dashboard',updateDashboard);
 socket.on('teacher:auth-message',notice);
 socket.on('teacher:logged-out',()=>notice('Logged out.'));
-socket.on('teacher:room-created',data=>{activeTeacherRoom=data.code;renderRooms();notice('New room code: '+data.code);});
+socket.on('teacher:room-created',data=>{activeTeacherRoom=data.code;showTeacherTab('live');renderRooms();notice('New room code: '+data.code);});
 socket.on('teacher:room-closed',code=>{snapshots.delete(code);if(activeTeacherRoom===code){activeTeacherRoom='';$('quizPanel').hidden=true;}notice('Room '+code+' closed.');});
 socket.on('joined',data=>{joined=true;roomCode=data.code;questionIndex=-1;answered=false;$('studentPanel').hidden=true;$('joinCode').value='';$('studentName').value='';closeHistory();$('studentStatus').textContent='Joined as '+data.name;notice('Joined room '+data.code);});
 socket.on('session-closed',()=>{clearStudent();notice('Teacher closed the room.');});
@@ -132,7 +191,7 @@ socket.on('update',s=>{if(!teacher && joined && s.code===roomCode)lastStudentSna
 socket.on('answer-status',data=>{if(!joined||data.question!==questionIndex)return;if(data.answered){answered=true;selectedAnswer=data.selectedIndex;document.querySelectorAll('.choice').forEach(b=>b.disabled=true);if(lastStudentSnapshot?.reveal)render(lastStudentSnapshot,false);}});
 socket.on('answer:accepted',()=>{if(!lastStudentSnapshot?.reveal)$('result').textContent='Answer received. Result shown when the question ends.';});
 socket.on('error-message',notice);
-socket.on('teacher:pdf-ready',bytes=>{const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='Quiz_Results_'+Date.now()+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+socket.on('teacher:pdf-ready',bytes=>{const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='FroiQuest_Results_'+Date.now()+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 if(!teacherRoute && studentToken){$('studentCredentials').hidden=true;$('studentLogout').hidden=true;$('studentAccountStatus').textContent='Restoring your account…';}
 setConnection(socket.connected);
 </script></body></html>

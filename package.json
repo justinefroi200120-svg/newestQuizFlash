@@ -1,8 +1,8 @@
 {
-  "name": "quiz-flash-mongodb",
-  "version": "4.0.1",
+  "name": "froiquest",
+  "version": "4.1.0",
   "private": true,
-  "description": "MongoDB multi-teacher quizzes and permanent score history",
+  "description": "FroiQuest — live classroom quizzes with MongoDB and teacher-owned history",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
