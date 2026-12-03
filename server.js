@@ -5,6 +5,7 @@ const { Server } = require('socket.io');
 const PDFDocument = require('pdfkit');
 const { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } = require('crypto');
 const { MongoClient } = require('mongodb');
+const {normalizeMode,maxPoints,awardPoints,modeLabel}=require('./scoring');
 const path = require('path');
 
 const app = express();
@@ -25,12 +26,12 @@ async function initDb(){
 }
 async function createAttempt(room){
  const id=randomUUID();
- await attempts.insertOne({id,teacher_id:room.teacherId,quiz_id:room.quizId,room_code:room.code,quiz_title:room.title,total_questions:room.questions.length,created_at:new Date(),status:'waiting'});return id;
+ await attempts.insertOne({id,teacher_id:room.teacherId,quiz_id:room.quizId,room_code:room.code,quiz_title:room.title,mode:room.mode,total_questions:room.questions.length,max_points:maxPoints(room.mode,room.questions.length),created_at:new Date(),status:'waiting'});return id;
 }
 async function registerResult(room,p){
  const student=await users.findOne({id:p.id,role:'student'},{projection:{student_number:1,username:1}});
  if(!student)throw Error('Student account not found.');
- await results.updateOne({attempt_id:room.attemptId,student_id:p.id},{$setOnInsert:{teacher_id:room.teacherId,student_name:p.name,student_number:student.student_number||student.username,room_code:room.code,quiz_title:room.title,total_questions:room.questions.length,score:0,answers:[],joined_at:new Date(),removed:false}},{upsert:true});
+ await results.updateOne({attempt_id:room.attemptId,student_id:p.id},{$setOnInsert:{teacher_id:room.teacherId,student_name:p.name,student_number:student.student_number||student.username,room_code:room.code,quiz_title:room.title,mode:room.mode,total_questions:room.questions.length,max_points:maxPoints(room.mode,room.questions.length),score:0,answers:[],joined_at:new Date(),removed:false}},{upsert:true});
 }
 async function status(room,state){
  await attempts.updateOne({id:room.attemptId,teacher_id:room.teacherId},{$set:{status:state,...(state==='in_progress'?{started_at:new Date()}:{ended_at:new Date()})}});
@@ -83,14 +84,15 @@ function ownedSession(socket, code) {
 function publicLeaderboard(room, teacher = false) {
   return [...room.players.values()].sort((a,b) => b.score-a.score || a.name.localeCompare(b.name)).map(p => ({...(teacher ? {id:p.id} : {}),name:p.name,score:p.score,connected:p.connected}));
 }
-function view(room, teacher = false) {
+function view(room, teacher = false, player = null) {
   const q = room.questions[room.currentQuestion];
   return {
-    code:room.code, title:room.title, started:room.started, finished:room.finished,
+    code:room.code, attemptId:room.attemptId, title:room.title, mode:room.mode, maxPoints:maxPoints(room.mode,room.questions.length), started:room.started, finished:room.finished,
     currentQuestion:room.currentQuestion, totalQuestions:room.questions.length,
     question:q ? {text:q.text,choices:q.choices,timeLimit:q.timeLimit} : null,
     reveal:room.reveal, correctAnswer:room.reveal && !teacher && q ? q.correct : null,
     timeLeft:room.timeLeft, paused:room.paused, transitioning:room.transitioning,
+    ownAnswer:!teacher&&player&&room.currentQuestion>=0&&player.answeredQuestion===room.currentQuestion?{selectedIndex:player.selectedAnswer,points:room.reveal||room.finished?player.lastPoints:null}:null,
     participantCount:room.players.size,
     connectedCount:[...room.players.values()].filter(p => p.connected).length,
     leaderboard:publicLeaderboard(room, teacher)
@@ -100,7 +102,7 @@ function publish(room) {
   // Only authenticated teacher and actively joined students receive room data.
   for (const id of room.teacherSocketIds) io.to(id).emit('update',view(room,true));
   for (const p of room.players.values()) if (p.connected && p.socketId) {
-    io.to(p.socketId).emit('update',view(room,false));
+    io.to(p.socketId).emit('update',view(room,false,p));
     if(room.reveal || room.finished) {const ps=io.sockets.sockets.get(p.socketId);if(ps)sendHistory(ps).catch(console.error);}
     io.to(p.socketId).emit('answer-status',{question:room.currentQuestion,answered:p.answeredQuestion===room.currentQuestion,selectedIndex:p.answeredQuestion===room.currentQuestion?p.selectedAnswer:null});
   }
@@ -115,7 +117,7 @@ function next(room) {
   room.currentQuestion++;
   room.started=true; room.finished=false; room.reveal=false; room.transitioning=false; room.paused=false;
   room.timeLeft=room.questions[room.currentQuestion].timeLimit;
-  room.deadline=Date.now()+room.timeLeft*1000;
+  room.deadline=Date.now()+room.timeLeft*1000;room.pausedRemainingMs=0;
   publish(room);
   room.interval=setInterval(() => {
     if (room.busy || room.paused || room.reveal || room.finished) return;
@@ -134,9 +136,9 @@ function makePdf(room,socket) {
   doc.on('data',c=>chunks.push(c));
   doc.on('end',()=>socket.emit('teacher:pdf-ready',Buffer.concat(chunks)));
   doc.fontSize(22).text(`Quiz Results — ${room.title}`,{align:'center'});
-  doc.moveDown().fontSize(12).text(`Room: ${room.code} | ${new Date().toLocaleString()}`);
+  doc.moveDown().fontSize(12).text(`Room: ${room.code} | ${modeLabel(room.mode)} | ${new Date().toLocaleString()}`);
   doc.moveDown();
-  publicLeaderboard(room).forEach((p,i)=>doc.text(`${i+1}. ${p.name} — ${p.score} points`));
+  publicLeaderboard(room).forEach((p,i)=>doc.text(`${i+1}. ${p.name} — ${p.score}/${maxPoints(room.mode,room.questions.length)} points`));
   doc.end();
 }
 function detachStudent(socket) {
@@ -168,23 +170,23 @@ async function auth(socket,token) {
 async function sendDashboard(socket) {
   const id=teacherOf(socket);
   if (!id) return;
-  const saved=await quizzes.find({teacher_id:id},{projection:{_id:0,id:1,title:1,questions:1}}).sort({updated_at:-1}).toArray();
+  const saved=await quizzes.find({teacher_id:id},{projection:{_id:0,id:1,title:1,questions:1,mode:1}}).sort({updated_at:-1}).toArray();
   socket.emit('teacher:dashboard',{
     quizzes:saved,
-    rooms:[...sessions.values()].filter(r=>r.teacherId===id).map(r=>({code:r.code,title:r.title,started:r.started,finished:r.finished,participants:r.players.size}))
+    rooms:[...sessions.values()].filter(r=>r.teacherId===id).map(r=>({code:r.code,title:r.title,mode:r.mode,started:r.started,finished:r.finished,participants:r.players.size}))
   });
 }
 
 async function sendHistory(socket){
  const id=studentSockets.get(socket.id);if(!id)throw Error('Student login required.');
- const rows=await results.aggregate([{$match:{student_id:id}},{$unwind:'$answers'},{$sort:{'answers.answered_at':-1}},{$limit:500},{$project:{_id:0,attempt_id:1,room_code:1,quiz_title:1,a:'$answers'}}]).toArray();
- const safe=rows.map(r=>{const a=r.a,room=sessions.get(r.room_code);const revealed=!room||room.attemptId!==r.attempt_id||room.finished||room.currentQuestion>a.question_index||(room.currentQuestion===a.question_index&&room.reveal);return {...a,room_code:r.room_code,quiz_title:r.quiz_title,correct_index:revealed?a.correct_index:null,awarded_points:revealed?a.awarded_points:null,review_available:revealed};});
+ const rows=await results.aggregate([{$match:{student_id:id}},{$unwind:'$answers'},{$sort:{'answers.answered_at':-1}},{$limit:500},{$project:{_id:0,attempt_id:1,room_code:1,quiz_title:1,mode:1,a:'$answers'}}]).toArray();
+ const safe=rows.map(r=>{const a=r.a,room=sessions.get(r.room_code);const revealed=!room||room.attemptId!==r.attempt_id||room.finished||room.currentQuestion>a.question_index||(room.currentQuestion===a.question_index&&room.reveal);return {...a,room_code:r.room_code,quiz_title:r.quiz_title,mode:normalizeMode(r.mode),correct_index:revealed?a.correct_index:null,awarded_points:revealed?a.awarded_points:null,review_available:revealed};});
  if(studentSockets.get(socket.id)===id)socket.emit('student:history',safe);
 }
 async function teacherHistory(socket,data){
  const id=teacherOf(socket);if(!id)throw Error('Teacher login required.');
  const page=Math.max(0,Math.min(100000,Math.floor(Number(data?.page)||0)));
- const rows=await results.aggregate([{$match:{teacher_id:id}},{$sort:{joined_at:-1,_id:-1}},{$skip:page*100},{$limit:101},{$lookup:{from:'quiz_sessions',localField:'attempt_id',foreignField:'id',as:'a'}},{$unwind:'$a'},{$match:{'a.teacher_id':id}},{$project:{_id:0,student_name:1,student_number:1,score:1,total_questions:1,quiz_title:1,room_code:1,attempt_id:1,removed:1,joined_at:1,last_answer_at:1,status:'$a.status',ended_at:'$a.ended_at'}}]).toArray();
+ const rows=await results.aggregate([{$match:{teacher_id:id}},{$sort:{joined_at:-1,_id:-1}},{$skip:page*100},{$limit:101},{$lookup:{from:'quiz_sessions',localField:'attempt_id',foreignField:'id',as:'a'}},{$unwind:'$a'},{$match:{'a.teacher_id':id}},{$project:{_id:0,student_name:1,student_number:1,score:1,total_questions:1,mode:1,max_points:1,quiz_title:1,room_code:1,attempt_id:1,removed:1,joined_at:1,last_answer_at:1,status:'$a.status',ended_at:'$a.ended_at'}}]).toArray();
  if(teacherOf(socket)===id)socket.emit('teacher:history-data',{items:rows.slice(0,100),page,hasMore:rows.length>100});
 }
 async function exportHistory(socket,data){
@@ -194,11 +196,11 @@ async function exportHistory(socket,data){
  if(teacherOf(socket)!==id)return;
  if(data?.format==='csv'){
  const quote=v=>'"'+String(v??'').replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';
- const csv=[['Student','Student Number','Quiz','Score','Total','Date (UTC)','Status'],...rows.map(r=>[r.student_name,r.student_number||'',a.quiz_title,r.score,r.total_questions,(a.ended_at||r.last_answer_at||r.joined_at).toISOString(),r.removed?'removed':a.status])].map(r=>r.map(quote).join(',')).join('\r\n');
+ const csv=[['Student','Student Number','Quiz','Mode','Score','Maximum Points','Date (UTC)','Status'],...rows.map(r=>[r.student_name,r.student_number||'',a.quiz_title,modeLabel(a.mode),r.score,r.max_points??maxPoints(a.mode,r.total_questions),(a.ended_at||r.last_answer_at||r.joined_at).toISOString(),r.removed?'removed':a.status])].map(r=>r.map(quote).join(',')).join('\r\n');
  socket.emit('teacher:history-csv',csv);
  }else{
  const doc=new PDFDocument({margin:50}),chunks=[];doc.on('data',c=>chunks.push(c));doc.on('end',()=>{if(teacherOf(socket)===id)socket.emit('teacher:pdf-ready',Buffer.concat(chunks));});
- doc.fontSize(20).text('Quiz Results — '+a.quiz_title);doc.moveDown().fontSize(11).text('Room: '+a.room_code+' | '+(a.ended_at||a.created_at).toISOString()+' | '+a.status);doc.moveDown();rows.forEach((r,i)=>doc.text((i+1)+'. '+r.student_name+' — '+r.score+'/'+r.total_questions+(r.removed?' (removed)':'')));doc.end();
+ doc.fontSize(20).text('Quiz Results — '+a.quiz_title);doc.moveDown().fontSize(11).text('Room: '+a.room_code+' | '+modeLabel(a.mode)+' | '+(a.ended_at||a.created_at).toISOString()+' | '+a.status);doc.moveDown();rows.forEach((r,i)=>doc.text((i+1)+'. '+r.student_name+' — '+r.score+'/'+(r.max_points??maxPoints(a.mode,r.total_questions))+(r.removed?' (removed)':'')));doc.end();
  }
 }
 io.on('connection',socket=>{
@@ -236,10 +238,12 @@ io.on('connection',socket=>{
       const title=String(data?.title||'').trim().slice(0,100);
       if(!title)throw Error('Quiz title required.');
       const questions=cleanQuestions(data?.questions);
+      if(data?.mode!==undefined&&!['classic','speed'].includes(data.mode))throw Error('Invalid quiz mode.');
+      const mode=normalizeMode(data?.mode);
       if(data?.id){
-        const result=await quizzes.updateOne({id:String(data.id),teacher_id:teacherId},{$set:{title,questions,updated_at:new Date()}});
+        const result=await quizzes.updateOne({id:String(data.id),teacher_id:teacherId},{$set:{title,questions,mode,updated_at:new Date()}});
         if(!result.matchedCount)throw Error('Saved quiz not found.');
-      }else await quizzes.insertOne({id:randomUUID(),teacher_id:teacherId,title,questions,updated_at:new Date()});
+      }else await quizzes.insertOne({id:randomUUID(),teacher_id:teacherId,title,questions,mode,updated_at:new Date()});
       await sendDashboard(socket);socket.emit('teacher:auth-message','Quiz saved successfully.');
     }catch(e){emitError(socket,e);}
   });
@@ -316,7 +320,7 @@ io.on('connection',socket=>{
       const quiz=await quizzes.findOne({id:String(quizId),teacher_id:teacherId});
       if(!quiz)throw Error('Save or select a quiz first.');
       const code=newCode();
-      const room={code,teacherId,quizId:quiz.id,pending:0,busy:true,title:quiz.title,questions:structuredClone(quiz.questions),
+      const room={code,teacherId,quizId:quiz.id,mode:normalizeMode(quiz.mode),pending:0,busy:true,title:quiz.title,questions:structuredClone(quiz.questions),
         players:new Map(),removedNames:new Set(),teacherSocketIds:new Set(),currentQuestion:-1,started:false,finished:false,
         reveal:false,transitioning:false,paused:false,timeLeft:0,deadline:0,interval:null,transitionTimeout:null};
       for(const [id,tid] of teacherSockets) if(tid===teacherId)room.teacherSocketIds.add(id);
@@ -363,13 +367,13 @@ io.on('connection',socket=>{
         case 'reveal': if(!room.started||room.finished)throw Error('No active question.');room.reveal=true;room.transitioning=true;stopTimers(room);publish(room);break;
         case 'pause':
           if(!room.started||room.finished||room.reveal)throw Error('No active timer.');
-          if(!room.paused){room.timeLeft=Math.max(0,Math.ceil((room.deadline-Date.now())/1000));room.paused=true;}
-          else{room.paused=false;room.deadline=Date.now()+room.timeLeft*1000;}publish(room);break;
+          if(!room.paused){room.pausedRemainingMs=Math.max(0,room.deadline-Date.now());if(room.pausedRemainingMs<=0)throw Error('Time has expired.');room.timeLeft=Math.ceil(room.pausedRemainingMs/1000);room.paused=true;}
+          else{room.paused=false;room.deadline=Date.now()+room.pausedRemainingMs;}publish(room);break;
         case 'reset': {
           room.busy=true;stopTimers(room);
           try{if(!room.finished)await status(room,'reset');room.attemptId=await createAttempt(room);
           room.currentQuestion=-1;room.started=false;room.finished=false;room.reveal=false;room.transitioning=false;room.paused=false;room.timeLeft=0;
-          for(const p of room.players.values()){p.score=0;p.answeredQuestion=-1;p.selectedAnswer=null;await registerResult(room,p);}
+          for(const p of room.players.values()){p.score=0;p.answeredQuestion=-1;p.selectedAnswer=null;p.lastPoints=0;await registerResult(room,p);}
           publish(room);refreshHistory(room);}finally{room.busy=false;}break;
         }
         case 'pdf':makePdf(room,socket);break;
@@ -400,16 +404,18 @@ io.on('connection',socket=>{
       socket.emit('joined',{code,name});publish(room);
     }catch(e){emitError(socket,e);}
   });
-  socket.on('answer',async index=>{
+  socket.on('answer',async data=>{
+    const receivedAt=Date.now(),index=data?.index;
     const info=playerSockets.get(socket.id);if(!info)return;
-    const room=sessions.get(info.code);if(!room||room.busy||!room.started||room.finished||room.reveal||room.transitioning||room.paused||Date.now()>=room.deadline)return;
+    const room=sessions.get(info.code);if(!room||room.busy||!room.started||room.finished||room.reveal||room.transitioning||room.paused||receivedAt>=room.deadline||data?.attemptId!==room.attemptId||data?.question!==room.currentQuestion){socket.emit('answer:retry',{question:data?.question,attemptId:data?.attemptId});return;}
     const player=room.players.get(info.playerId),qIndex=room.currentQuestion;
     if(!player||!player.connected||player.socketId!==socket.id||player.answeredQuestion===qIndex||player.saving)return;
     const q=room.questions[qIndex];if(!Number.isInteger(index)||index<0||index>=q.choices.length)return;
-    const points=index===q.correct?1:0,date=new Date();player.saving=true;room.pending++;
-    try{const saved=await results.updateOne({attempt_id:room.attemptId,student_id:player.id,removed:false,'answers.question_index':{$ne:qIndex}},{$push:{answers:{question_index:qIndex,question_text:q.text,choices:q.choices,selected_index:index,correct_index:q.correct,awarded_points:points,answered_at:date}},$inc:{score:points},$set:{last_answer_at:date}});
-    if(!saved.modifiedCount)throw Error('Already saved or unavailable.');player.answeredQuestion=qIndex;player.selectedAnswer=index;player.score+=points;socket.emit('answer:accepted',{question:qIndex});
-    }catch(e){console.error(e);socket.emit('answer:retry',{question:qIndex});socket.emit('error-message','Could not save answer. Retry if time remains.');}
+    const remainingMs=room.deadline-receivedAt,durationMs=q.timeLimit*1000;
+    const points=awardPoints(room.mode,index===q.correct,remainingMs,durationMs),date=new Date(receivedAt);player.saving=true;room.pending++;
+    try{const saved=await results.updateOne({attempt_id:room.attemptId,student_id:player.id,removed:false,'answers.question_index':{$ne:qIndex}},{$push:{answers:{question_index:qIndex,question_text:q.text,choices:q.choices,selected_index:index,correct_index:q.correct,awarded_points:points,response_time_ms:Math.max(0,durationMs-remainingMs),answered_at:date}},$inc:{score:points},$set:{last_answer_at:date}});
+    if(!saved.modifiedCount)throw Error('Already saved or unavailable.');player.answeredQuestion=qIndex;player.selectedAnswer=index;player.lastPoints=points;player.score+=points;socket.emit('answer:accepted',{question:qIndex});
+    }catch(e){console.error(e);socket.emit('answer:retry',{question:qIndex,attemptId:room.attemptId});socket.emit('error-message','Could not save answer. Retry if time remains.');}
     finally{player.saving=false;room.pending--;publish(room);}
   });
   socket.on('disconnect',()=>{detachStudent(socket);detachTeacher(socket);studentSockets.delete(socket.id);});

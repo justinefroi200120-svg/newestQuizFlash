@@ -13,3 +13,6 @@ Student registration uses a unique student number (3–40 characters, at least o
 
 ## v4.1.0
 FroiQuest branding and responsive student/teacher interface. Teacher workspace has Quiz library, Live rooms and Quiz history tabs, dashboard counts, a visual question builder with advanced JSON import, and live quiz progress. Existing accounts, data, socket events, and route paths are unchanged.
+
+## v4.2 — Two quiz modes
+QuizApp (classic) awards 1 point per correct answer. Quiz Speed awards round(50 + 50 × remaining active milliseconds / question duration milliseconds), clamped to 50–100 for on-time correct answers. Incorrect, expired and unanswered questions earn zero. Both have countdown timers; pauses preserve exact remaining time. The saved quiz mode is copied into each attempt and stored with its maximum points. Old quizzes/results without mode remain QuizApp. Speed scores are based on the server's receipt time, not client timestamps. Save the quiz before creating a room. Run npm test for scoring unit tests. Browser/MongoDB end-to-end tests still required.
