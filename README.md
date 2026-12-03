@@ -22,3 +22,6 @@ Each 15 correct answers across completed attempts (either mode, excluding remove
 
 ## v4.3.1 — Student Wall drawer
 A signed-in student has a fixed right-side Student Wall tab. Toggle the non-modal drawer with the tab, close button or Escape. Quiz join, start, reset, completion and close no longer control wall visibility. Rewards refresh without forcing the drawer open. Sign-out and lost authentication close and clear the wall. No database schema or reward changes.
+
+## v4.3.2 — Lifetime progress
+Supersedes the completed-attempt-only reward rule. Student Wall counts every durably saved correct answer, including attempts reset, closed, interrupted or marked removed; live unrevealed question answers are withheld until revealed or archived. QuizApp and Quiz Speed lifetime points are displayed separately. Each 15 correct answers still unlocks one unique weighted-rarity patch. The current room leaderboard resets for a new attempt, but historical scores and lifetime totals do not. Progress refreshes on reveal, next, completion, reset, close and login. Old saved answers are counted automatically without migration. Run npm test; live browser and MongoDB validation pending.

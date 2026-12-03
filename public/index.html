@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10162c"><meta name="description" content="FroiQuest — interactive classroom quizzes"><title>FroiQuest | Learn. Challenge. Achieve.</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v=431"><script src="/socket.io/socket.io.js"></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10162c"><meta name="description" content="FroiQuest — interactive classroom quizzes"><title>FroiQuest | Learn. Challenge. Achieve.</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v=432"><script src="/socket.io/socket.io.js"></script></head>
 <body><main class="container">
 <header class="topbar">
  <div class="brand"><img src="/favicon.svg" alt="" width="44" height="44"><div><h1>Froi<span>Quest</span></h1><p>Learn. Challenge. Achieve.</p></div></div>
@@ -26,12 +26,12 @@
 <button id="wallTab" class="wall-tab" type="button" aria-controls="studentWall" aria-expanded="false" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 2 8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5l8-3Z"/><path d="m12 7 1.5 3 3.3.5-2.4 2.3.6 3.2-3-1.5-3 1.5.6-3.2-2.4-2.3 3.3-.5L12 7Z"/></svg><span>Student Wall</span><span id="wallTabCount" class="wall-tab-count" hidden>0</span></button>
 <aside class="card wall-card wall-drawer" id="studentWall" aria-labelledby="wallTitle" hidden>
 <div class="section-head"><div><span class="eyebrow">QUESTPATCHES</span><h2 id="wallTitle">My Student Wall</h2><p class="muted">Your personal collection of learning achievements.</p></div><button id="wallToggle" class="secondary wall-close" type="button" aria-label="Close Student Wall">✕</button></div>
-<div class="wall-overview"><div><span class="muted small">Correct answers in completed quizzes</span><strong id="wallCorrect">—</strong></div><div><span class="muted small">Patches collected</span><strong id="wallCount">—</strong></div></div>
+<div class="wall-overview"><div><span class="muted small">Lifetime correct answers</span><strong id="wallCorrect">—</strong></div><div><span class="muted small">Patches collected</span><strong id="wallCount">—</strong></div><div><span class="muted small">Lifetime QuizApp points</span><strong id="wallClassic">—</strong></div><div><span class="muted small">Lifetime Quiz Speed points</span><strong id="wallSpeed">—</strong></div></div>
 <div class="progress-track wall-track"><div id="wallProgress"></div></div><p id="wallNext" class="muted small">Loading your progress…</p>
-<div id="wallContent"><div class="section-head wall-tools"><h3>My collection</h3><button id="wallRefresh" class="secondary">Refresh</button></div><p class="muted small">One guaranteed, randomly selected new patch per 15 correct answers. No purchases or duplicates. Only you can see your wall.</p><div id="wallOdds" class="rarity-odds"></div><p class="muted small">Odds are adjusted proportionally if you have collected every patch in a rarity tier.</p><div id="wallReveal" class="wall-reveal" role="status" aria-live="polite" hidden></div><div id="wallGallery" class="patch-grid"></div></div></aside>
+<div id="wallContent"><div class="section-head wall-tools"><h3>My collection</h3><button id="wallRefresh" class="secondary">Refresh</button></div><p class="muted small">One guaranteed, randomly selected new patch per 15 saved correct answers, across both modes. Quiz resets do not remove progress. No purchases or duplicates. Only you can see your wall.</p><div id="wallOdds" class="rarity-odds"></div><p class="muted small">Odds are adjusted proportionally if you have collected every patch in a rarity tier.</p><div id="wallReveal" class="wall-reveal" role="status" aria-live="polite" hidden></div><div id="wallGallery" class="patch-grid"></div></div></aside>
 <section class="card auth-card" id="historyControl" hidden><div class="section-head"><div><span class="eyebrow">YOUR PROGRESS</span><h2>Answer history</h2></div><button id="toggleHistory" class="secondary" type="button" aria-controls="studentHistory" aria-expanded="false">Show My Answer History</button></div><section id="studentHistory" hidden><div class="row"><button id="refreshHistory" class="secondary">Refresh</button></div><p class="muted">Review completed questions and correct answers.</p><div id="historyItems" class="history-grid"></div></section></section>
 <div class="notice" id="notice" role="status" aria-live="polite">Ready.</div>
-<footer>FroiQuest <span>•</span> Learn. Challenge. Achieve. <span>•</span> v4.3.1</footer>
+<footer>FroiQuest <span>•</span> Learn. Challenge. Achieve. <span>•</span> v4.3.2</footer>
 </main><script>
 const $=id=>document.getElementById(id);
 const teacherRoute=window.location.pathname.replace(/\/$/,'')==='/teacher';
@@ -70,10 +70,12 @@ function syncWallAccess(){
  $('wallTab').hidden=!allowed;
  if(!allowed)setWallOpen(false);
 }
+let latestWallCorrect=-1;
 function clearWall(){
+ latestWallCorrect=-1;
  setWallOpen(false);syncWallAccess();
  $('wallGallery').replaceChildren();$('wallOdds').replaceChildren();$('wallReveal').replaceChildren();$('wallReveal').hidden=true;
- $('wallCorrect').textContent='—';$('wallCount').textContent='—';$('wallProgress').style.width='0%';$('wallNext').textContent='Loading your progress…';
+ $('wallCorrect').textContent='—';$('wallCount').textContent='—';$('wallClassic').textContent='—';$('wallSpeed').textContent='—';$('wallProgress').style.width='0%';$('wallNext').textContent='Loading your progress…';
  $('wallTabCount').textContent='0';$('wallTabCount').hidden=true;
 }
 $('wallTab').onclick=()=>setWallOpen($('studentWall').hidden);
@@ -88,9 +90,10 @@ function patchCard(p,owned,earnedAt){
 socket.on('student:wall-changed',()=>{if(!teacherRoute&&studentLoggedIn){syncWallAccess();requestWall();}});
 socket.on('student:wall-error',message=>{if(!teacherRoute&&studentLoggedIn)$('wallNext').textContent=message;});
 socket.on('student:wall-data',data=>{
- if(teacherRoute||!studentLoggedIn)return;
+ if(teacherRoute||!studentLoggedIn||data.correct<latestWallCorrect)return;
+ latestWallCorrect=data.correct;
  const owned=new Map(data.owned.map(p=>[p.id,p.earned_at])),fresh=new Set(data.newlyEarned);
- $('wallCorrect').textContent=data.correct;$('wallCount').textContent=owned.size+' / '+data.catalog.length;$('wallTabCount').textContent=owned.size;$('wallTabCount').hidden=false;
+ $('wallCorrect').textContent=data.correct;$('wallClassic').textContent=data.classicPoints??0;$('wallSpeed').textContent=data.speedPoints??0;$('wallCount').textContent=owned.size+' / '+data.catalog.length;$('wallTabCount').textContent=owned.size;$('wallTabCount').hidden=false;
  const complete=owned.size>=data.catalog.length,progress=data.correct%data.step;
  $('wallProgress').style.width=(complete?100:progress/data.step*100)+'%';
  $('wallNext').textContent=complete?'Collection complete! Every patch is yours.':(data.step-progress)+' more correct answer'+(data.step-progress===1?'':'s')+' to your next patch.';

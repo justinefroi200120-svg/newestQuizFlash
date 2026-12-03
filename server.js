@@ -7,6 +7,7 @@ const { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } = req
 const { MongoClient } = require('mongodb');
 const {normalizeMode,maxPoints,awardPoints,modeLabel}=require('./scoring');
 const {PATCHES,TIERS,CORRECT_PER_PATCH,allocatePatches}=require('./rewards');
+const {summarizeProgress}=require('./progress');
 const path = require('path');
 
 const app = express();
@@ -108,8 +109,9 @@ function publish(room) {
     io.to(p.socketId).emit('answer-status',{question:room.currentQuestion,answered:p.answeredQuestion===room.currentQuestion,selectedIndex:p.answeredQuestion===room.currentQuestion?p.selectedAnswer:null});
   }
 }
+function notifyWall(room){for(const p of room.players.values()){if(!p.socketId)continue;const socket=io.sockets.sockets.get(p.socketId);if(socket&&studentSockets.get(socket.id)===p.id)socket.emit('student:wall-changed');}}
 function stopTimers(room) { clearInterval(room.interval); clearTimeout(room.transitionTimeout); room.interval=null; room.transitionTimeout=null; }
-async function finish(room){if(room.busy)return;room.busy=true;stopTimers(room);room.reveal=true;room.transitioning=true;publish(room);try{await status(room,'completed');room.finished=true;publish(room);refreshHistory(room);for(const p of room.players.values()){if(!p.socketId)continue;const socket=io.sockets.sockets.get(p.socketId);if(socket&&studentSockets.get(socket.id)===p.id)socket.emit('student:wall-changed');}}catch(e){console.error(e);for(const id of room.teacherSocketIds)io.to(id).emit('error-message','Completion save failed. Press Next to retry.');}finally{room.busy=false;}}
+async function finish(room){if(room.busy)return;room.busy=true;stopTimers(room);room.reveal=true;room.transitioning=true;publish(room);try{await status(room,'completed');room.finished=true;publish(room);refreshHistory(room);notifyWall(room);}catch(e){console.error(e);for(const id of room.teacherSocketIds)io.to(id).emit('error-message','Completion save failed. Press Next to retry.');}finally{room.busy=false;}}
 function next(room) {
   if(sessions.get(room.code)!==room||room.finished)return;
   if(room.pending||room.busy){stopTimers(room);room.transitionTimeout=setTimeout(()=>next(room),100);return;}
@@ -119,14 +121,14 @@ function next(room) {
   room.started=true; room.finished=false; room.reveal=false; room.transitioning=false; room.paused=false;
   room.timeLeft=room.questions[room.currentQuestion].timeLimit;
   room.deadline=Date.now()+room.timeLeft*1000;room.pausedRemainingMs=0;
-  publish(room);
+  publish(room);if(room.currentQuestion>0)notifyWall(room);
   room.interval=setInterval(() => {
     if (room.busy || room.paused || room.reveal || room.finished) return;
     room.timeLeft=Math.max(0,Math.ceil((room.deadline-Date.now())/1000));
     if (room.timeLeft===0) {
       room.reveal=true; room.transitioning=true;
       clearInterval(room.interval);room.interval=null;
-      publish(room);
+      publish(room);notifyWall(room);
       room.transitionTimeout=setTimeout(()=>next(room),4000);
     } else publish(room);
   },250);
@@ -187,14 +189,16 @@ async function sendHistory(socket){
 // Reconcile guaranteed collectible milestones from durable answers in completed attempts.
 async function sendWall(socket){
  const id=studentSockets.get(socket.id);if(!id||teacherOf(socket))throw Error('Student login required.');
+ // Count durable answers independently of the attempt's completion status.
  const counted=await results.aggregate([
- {$match:{student_id:id,removed:{$ne:true}}},
- {$lookup:{from:'quiz_sessions',localField:'attempt_id',foreignField:'id',as:'attempt'}},
- {$match:{'attempt.status':'completed'}},
- {$project:{n:{$size:{$filter:{input:{$ifNull:['$answers',[]]},as:'a',cond:{$gt:['$a.awarded_points',0]}}}}}},
- {$group:{_id:null,correct:{$sum:'$n'}}}
+ {$match:{student_id:id}},
+ {$unwind:'$answers'},
+ {$match:{'answers.awarded_points':{$gt:0}}},
+ {$group:{_id:{attemptId:'$attempt_id',mode:'$mode'},answers:{$push:{question:'$answers.question_index',points:'$answers.awarded_points'}}}}
  ]).toArray();
- const correct=counted[0]?.correct||0;
+ const activeQuestions=new Map();
+ for(const room of sessions.values())if(room.started&&!room.finished&&!room.reveal&&room.currentQuestion>=0)activeQuestions.set(room.attemptId,room.currentQuestion);
+ const {correct,classicPoints,speedPoints}=summarizeProgress(counted,activeQuestions);
  await walls.updateOne({_id:id},{$setOnInsert:{patches:[],version:0,created_at:new Date()}},{upsert:true}).catch(e=>{if(e.code!==11000)throw e;});
  for(let retry=0;retry<12;retry++){
  const wall=await walls.findOne({_id:id});if(!wall)throw Error('Wall unavailable.');
@@ -204,7 +208,7 @@ async function sendWall(socket){
  if(!update.modifiedCount)continue;owned=owned.concat(fresh);
  }
  if(studentSockets.get(socket.id)!==id||teacherOf(socket))return;
- socket.emit('student:wall-data',{correct,step:CORRECT_PER_PATCH,catalog:PATCHES,tiers:TIERS,owned,newlyEarned:fresh.map(p=>p.id)});return;
+ socket.emit('student:wall-data',{correct,classicPoints,speedPoints,step:CORRECT_PER_PATCH,catalog:PATCHES,tiers:TIERS,owned,newlyEarned:fresh.map(p=>p.id)});return;
  }
  throw Error('Wall is busy. Refresh to try again.');
 }
@@ -357,7 +361,7 @@ io.on('connection',socket=>{
     try{
       const room=ownedSession(socket,code);if(room.pending||room.busy)throw Error('Saving results; retry.');room.busy=true;try{if(!room.finished)await status(room,'closed');}finally{room.busy=false;}stopTimers(room);refreshHistory(room);
       for(const p of room.players.values()) if(p.socketId){io.to(p.socketId).emit('session-closed');playerSockets.delete(p.socketId);}
-      sessions.delete(room.code);sendDashboard(socket);socket.emit('teacher:room-closed',room.code);
+      sessions.delete(room.code);notifyWall(room);sendDashboard(socket);socket.emit('teacher:room-closed',room.code);
     }catch(e){emitError(socket,e);}
   });
   socket.on('teacher:remove-participant',async data=>{
@@ -390,7 +394,7 @@ io.on('connection',socket=>{
       if(room.pending||room.busy)throw Error('Saving results; retry.');switch(data?.action){
         case 'start': if(room.started)throw Error('Quiz has already started.');room.busy=true;try{await status(room,'in_progress');}finally{room.busy=false;}next(room);break;
         case 'next': if(!room.started||room.finished)throw Error('No active quiz.');next(room);break;
-        case 'reveal': if(!room.started||room.finished)throw Error('No active question.');room.reveal=true;room.transitioning=true;stopTimers(room);publish(room);break;
+        case 'reveal': if(!room.started||room.finished)throw Error('No active question.');room.reveal=true;room.transitioning=true;stopTimers(room);publish(room);notifyWall(room);break;
         case 'pause':
           if(!room.started||room.finished||room.reveal)throw Error('No active timer.');
           if(!room.paused){room.pausedRemainingMs=Math.max(0,room.deadline-Date.now());if(room.pausedRemainingMs<=0)throw Error('Time has expired.');room.timeLeft=Math.ceil(room.pausedRemainingMs/1000);room.paused=true;}
@@ -400,7 +404,7 @@ io.on('connection',socket=>{
           try{if(!room.finished)await status(room,'reset');room.attemptId=await createAttempt(room);
           room.currentQuestion=-1;room.started=false;room.finished=false;room.reveal=false;room.transitioning=false;room.paused=false;room.timeLeft=0;
           for(const p of room.players.values()){p.score=0;p.answeredQuestion=-1;p.selectedAnswer=null;p.lastPoints=0;await registerResult(room,p);}
-          publish(room);refreshHistory(room);}finally{room.busy=false;}break;
+          publish(room);refreshHistory(room);notifyWall(room);}finally{room.busy=false;}break;
         }
         case 'pdf':makePdf(room,socket);break;
         default:throw Error('Unknown command.');
@@ -442,7 +446,7 @@ io.on('connection',socket=>{
     try{const saved=await results.updateOne({attempt_id:room.attemptId,student_id:player.id,removed:false,'answers.question_index':{$ne:qIndex}},{$push:{answers:{question_index:qIndex,question_text:q.text,choices:q.choices,selected_index:index,correct_index:q.correct,awarded_points:points,response_time_ms:Math.max(0,durationMs-remainingMs),answered_at:date}},$inc:{score:points},$set:{last_answer_at:date}});
     if(!saved.modifiedCount)throw Error('Already saved or unavailable.');player.answeredQuestion=qIndex;player.selectedAnswer=index;player.lastPoints=points;player.score+=points;socket.emit('answer:accepted',{question:qIndex});
     }catch(e){console.error(e);socket.emit('answer:retry',{question:qIndex,attemptId:room.attemptId});socket.emit('error-message','Could not save answer. Retry if time remains.');}
-    finally{player.saving=false;room.pending--;publish(room);}
+    finally{player.saving=false;room.pending--;publish(room);if(room.reveal)notifyWall(room);}
   });
   socket.on('disconnect',()=>{detachStudent(socket);detachTeacher(socket);studentSockets.delete(socket.id);});
 });
