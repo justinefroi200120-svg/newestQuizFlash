@@ -28,7 +28,9 @@ async function createAttempt(room){
  await attempts.insertOne({id,teacher_id:room.teacherId,quiz_id:room.quizId,room_code:room.code,quiz_title:room.title,total_questions:room.questions.length,created_at:new Date(),status:'waiting'});return id;
 }
 async function registerResult(room,p){
- await results.updateOne({attempt_id:room.attemptId,student_id:p.id},{$setOnInsert:{teacher_id:room.teacherId,student_name:p.name,room_code:room.code,quiz_title:room.title,total_questions:room.questions.length,score:0,answers:[],joined_at:new Date(),removed:false}},{upsert:true});
+ const student=await users.findOne({id:p.id,role:'student'},{projection:{student_number:1,username:1}});
+ if(!student)throw Error('Student account not found.');
+ await results.updateOne({attempt_id:room.attemptId,student_id:p.id},{$setOnInsert:{teacher_id:room.teacherId,student_name:p.name,student_number:student.student_number||student.username,room_code:room.code,quiz_title:room.title,total_questions:room.questions.length,score:0,answers:[],joined_at:new Date(),removed:false}},{upsert:true});
 }
 async function status(room,state){
  await attempts.updateOne({id:room.attemptId,teacher_id:room.teacherId},{$set:{status:state,...(state==='in_progress'?{started_at:new Date()}:{ended_at:new Date()})}});
@@ -182,7 +184,7 @@ async function sendHistory(socket){
 async function teacherHistory(socket,data){
  const id=teacherOf(socket);if(!id)throw Error('Teacher login required.');
  const page=Math.max(0,Math.min(100000,Math.floor(Number(data?.page)||0)));
- const rows=await results.aggregate([{$match:{teacher_id:id}},{$sort:{joined_at:-1,_id:-1}},{$skip:page*100},{$limit:101},{$lookup:{from:'quiz_sessions',localField:'attempt_id',foreignField:'id',as:'a'}},{$unwind:'$a'},{$match:{'a.teacher_id':id}},{$project:{_id:0,student_name:1,score:1,total_questions:1,quiz_title:1,room_code:1,attempt_id:1,removed:1,joined_at:1,last_answer_at:1,status:'$a.status',ended_at:'$a.ended_at'}}]).toArray();
+ const rows=await results.aggregate([{$match:{teacher_id:id}},{$sort:{joined_at:-1,_id:-1}},{$skip:page*100},{$limit:101},{$lookup:{from:'quiz_sessions',localField:'attempt_id',foreignField:'id',as:'a'}},{$unwind:'$a'},{$match:{'a.teacher_id':id}},{$project:{_id:0,student_name:1,student_number:1,score:1,total_questions:1,quiz_title:1,room_code:1,attempt_id:1,removed:1,joined_at:1,last_answer_at:1,status:'$a.status',ended_at:'$a.ended_at'}}]).toArray();
  if(teacherOf(socket)===id)socket.emit('teacher:history-data',{items:rows.slice(0,100),page,hasMore:rows.length>100});
 }
 async function exportHistory(socket,data){
@@ -192,7 +194,7 @@ async function exportHistory(socket,data){
  if(teacherOf(socket)!==id)return;
  if(data?.format==='csv'){
  const quote=v=>'"'+String(v??'').replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';
- const csv=[['Student','Quiz','Score','Total','Date (UTC)','Status'],...rows.map(r=>[r.student_name,a.quiz_title,r.score,r.total_questions,(a.ended_at||r.last_answer_at||r.joined_at).toISOString(),r.removed?'removed':a.status])].map(r=>r.map(quote).join(',')).join('\r\n');
+ const csv=[['Student','Student Number','Quiz','Score','Total','Date (UTC)','Status'],...rows.map(r=>[r.student_name,r.student_number||'',a.quiz_title,r.score,r.total_questions,(a.ended_at||r.last_answer_at||r.joined_at).toISOString(),r.removed?'removed':a.status])].map(r=>r.map(quote).join(',')).join('\r\n');
  socket.emit('teacher:history-csv',csv);
  }else{
  const doc=new PDFDocument({margin:50}),chunks=[];doc.on('data',c=>chunks.push(c));doc.on('end',()=>{if(teacherOf(socket)===id)socket.emit('teacher:pdf-ready',Buffer.concat(chunks));});
@@ -205,7 +207,7 @@ io.on('connection',socket=>{
   socket.on('teacher:register',async data=>{
     try {
       const registrationKey=process.env.TEACHER_REGISTRATION_KEY;
-      if(!registrationKey || registrationKey.length<16) throw Error('Teacher registration is disabled. Ask the administrator to configure TEACHER_REGISTRATION_KEY.');
+      if(!registrationKey || registrationKey.length<16) throw Error('Teacher registration is disabled: set TEACHER_REGISTRATION_KEY in Render Environment to a private key of at least 16 characters, then redeploy.');
       const supplied=String(data?.registrationKey||'');
       if(Buffer.byteLength(supplied)!==Buffer.byteLength(registrationKey)||!timingSafeEqual(Buffer.from(supplied),Buffer.from(registrationKey))) throw Error('Invalid teacher registration key.');
       const username=String(data?.username||'').trim().toLowerCase();
@@ -248,26 +250,34 @@ io.on('connection',socket=>{
       if(!result.deletedCount)throw Error('Quiz not found.');await sendDashboard(socket);
     }catch(e){emitError(socket,e);}
   });
+  async function signInStudent(user){
+    const newToken=randomBytes(32).toString('hex');
+    await tokens.insertOne({token_hash:hashStudentToken(newToken),user_id:user.id,role:'student',expires_at:new Date(Date.now()+30*86400000)});
+    if(!socket.connected)return;
+    detachStudent(socket);detachTeacher(socket);studentSockets.set(socket.id,user.id);
+    socket.emit('student:token',newToken);
+    socket.emit('student:granted',{username:user.username,studentNumber:user.student_number||user.username});
+    await sendHistory(socket);
+  }
   socket.on('student:register',async data=>{
     try{
-      const username=String(data?.username||'').trim().toLowerCase();const password=String(data?.password||'');
-      if(!/^[a-z0-9_.-]{3,40}$/.test(username)||password.length<8||password.length>128)throw Error('Student username: 3–40 letters/numbers/._-; password: 8–128 characters.');
-      const pw=hashPassword(password);
-      await users.insertOne({id:randomUUID(),role:'student',username,...pw,created_at:new Date()});
-      socket.emit('student:message','Student account created. Please log in.');
-    }catch(e){emitError(socket,e.code===11000?Error('Student username already exists.'):e);}
+      const username=String(data?.studentNumber??data?.username??'').trim().toLowerCase();
+      const password=String(data?.password||'');
+      if(!/^(?=.*[0-9])[a-z0-9][a-z0-9_.-]{2,39}$/.test(username))throw Error('Enter a valid student number (3–40 characters, including at least one digit; letters, numbers, dots, underscores and hyphens allowed).');
+      if(password.length<8||password.length>128)throw Error('Password must contain 8–128 characters.');
+      const user={id:randomUUID(),role:'student',username,student_number:username,...hashPassword(password),created_at:new Date()};
+      await users.insertOne(user);
+      try{await signInStudent(user);}catch(e){console.error('Auto-login failed',e);socket.emit('student:message','Account created. Please log in using your student number.');return;}
+      socket.emit('student:message','Student account created. You are signed in.');
+    }catch(e){emitError(socket,e.code===11000?Error('Student number already registered. Please log in.'):e);}
   });
   socket.on('student:login',async data=>{
     try{
-      const username=String(data?.username||'').trim().toLowerCase();const password=String(data?.password||'');
+      const username=String(data?.studentNumber??data?.username??'').trim().toLowerCase();
+      const password=String(data?.password||'');
       const user=await users.findOne({role:'student',username});
-      if(password.length>128||!user||!verifyPassword(password,user))throw Error('Incorrect student username or password.');
-      const newToken=randomBytes(32).toString('hex');
-      await tokens.insertOne({token_hash:hashStudentToken(newToken),user_id:user.id,role:'student',expires_at:new Date(Date.now()+30*86400000)});
-      detachStudent(socket);detachTeacher(socket);studentSockets.set(socket.id,user.id);
-      socket.emit('student:token',newToken);
-      socket.emit('student:granted',{username:user.username});
-      await sendHistory(socket);
+      if(password.length>128||!user||!verifyPassword(password,user))throw Error('Incorrect student number or password.');
+      await signInStudent(user);
     }catch(e){emitError(socket,e);}
   });
   socket.on('student:resume',async token=>{
@@ -283,9 +293,9 @@ io.on('connection',socket=>{
         socket.emit('student:session-expired');
         throw Error('Student session expired. Please log in again.');
       }
-      detachStudent(socket);
+      detachStudent(socket);detachTeacher(socket);
       studentSockets.set(socket.id,user.id);
-      socket.emit('student:granted',{username:user.username});
+      socket.emit('student:granted',{username:user.username,studentNumber:user.student_number||user.username});
       await sendHistory(socket);
     }catch(e){emitError(socket,e);}
   });

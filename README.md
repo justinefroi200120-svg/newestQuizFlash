@@ -7,3 +7,6 @@ Previous PostgreSQL records are NOT automatically migrated. Keep old database an
 
 ## Test checklist
 Two teachers and students: register, log in, restart and resume; create and save quiz; join, answer, reveal, finish, export; reset and repeat; close, restart, confirm history and teacher isolation; remove student, verify zero scores; simulate database failure; verify interrupted attempts. 
+
+## v4.0.1
+Student registration uses a unique student number (3–40 characters, at least one digit, letters/digits/dot/underscore/hyphen). Existing student usernames still work for login. Registration signs the student in automatically; the join form is hidden until authenticated and hidden again after a successful join. New results include the student number; earlier records are not backfilled. Teacher registration remains gated by a private 16+ character Render environment key.

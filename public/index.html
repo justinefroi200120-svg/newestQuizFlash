@@ -7,14 +7,14 @@
 <section class="card" id="studentAuth"><h2>Student Account</h2>
 <div id="studentCredentials">
 <p class="muted">Create or log in to your personal account to save and review your answers.</p>
-<input id="studentUsername" placeholder="Student username" autocomplete="username">
+<label for="studentUsername">Student Number</label><input id="studentUsername" placeholder="Enter your student number" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40">
 <input id="studentPassword" type="password" placeholder="Student password (8+ characters)" autocomplete="current-password">
 <div class="row"><button id="studentLogin">Log In</button><button id="studentRegister" class="secondary">Create Student Account</button></div>
 </div>
 <div class="row"><button id="studentLogout" class="secondary" hidden>Log Out</button></div>
 <p id="studentAccountStatus" class="muted">Not signed in.</p></section>
 <section class="card" id="historyControl" hidden><button id="toggleHistory" class="secondary" type="button" aria-controls="studentHistory" aria-expanded="false">Show My Answer History</button><section id="studentHistory" hidden><div class="row"><h2>My Answer History</h2><button id="refreshHistory" class="secondary">Refresh</button></div><p class="muted">Review completed questions, including your selected answer and the correct answer. Results are hidden until the question ends.</p><div id="historyItems"></div></section></section>
-<section class="card" id="studentPanel"><h2>Join a Quiz</h2><input id="joinCode" placeholder="6-character room code" maxlength="6" autocapitalize="characters"><input id="studentName" placeholder="Your name" maxlength="30"><button id="join">Join Quiz</button><div id="studentStatus" class="muted"></div></section>
+<section class="card" id="studentPanel" hidden><h2>Join a Quiz</h2><input id="joinCode" placeholder="6-character room code" maxlength="6" autocapitalize="characters"><input id="studentName" placeholder="Your name" maxlength="30"><button id="join">Join Quiz</button><div id="studentStatus" class="muted"></div></section>
 <section class="card" id="quizPanel" hidden><div class="row"><h2 id="quizTitleLive">Quiz</h2><span id="participants" class="pill"></span></div><p id="counter" class="muted"></p><h3 id="questionTitle">Waiting for teacher…</h3><div id="timer" class="timer">--</div><div id="choices"></div><p id="result" aria-live="polite"></p><h3>Live leaderboard</h3><div id="leaderboard"></div></section>
 <div class="card muted" id="notice" role="status" aria-live="polite">Ready.</div>
 </main><script>
@@ -22,7 +22,7 @@ const $=id=>document.getElementById(id);
 const teacherRoute=window.location.pathname.replace(/\/$/,'')==='/teacher';
 $('loginPanel').hidden=!teacherRoute;
 $('studentAuth').hidden=teacherRoute;
-$('studentPanel').hidden=teacherRoute;
+$('studentPanel').hidden=true;
 const socket=io({reconnection:true});
 let token=sessionStorage.getItem('teacherToken');
 let studentToken=localStorage.getItem('studentToken')||sessionStorage.getItem('studentToken'),studentLoggedIn=false;
@@ -30,13 +30,13 @@ let teacher=false,joined=false,roomCode='',activeTeacherRoom='',selectedQuiz='',
 const sample=[{text:'What is the capital of the Philippines?',choices:['Cebu','Davao','Manila','Baguio'],correct:2,timeLimit:15},{text:'What is 5 × 6?',choices:['11','30','25','60'],correct:1,timeLimit:10}];
 function notice(msg){$('notice').textContent=msg;}
 function setConnection(online){$('connection').textContent=online?'● Connected':'● Disconnected — quiz locked; re-enter room code';$('connection').className='status '+(online?'good':'bad');}
-function clearStudent(){joined=false;roomCode='';answered=false;selectedAnswer=null;questionIndex=-1;lastQuestionSignature='';$('quizPanel').hidden=!teacher;$('studentPanel').hidden=false;$('studentStatus').textContent='';$('joinCode').disabled=false;$('studentName').disabled=false;$('choices').replaceChildren();$('result').textContent='';}
-function switchTeacher(active){teacher=active;$('loginPanel').hidden=active||!teacherRoute;$('teacherPanel').hidden=!active;$('quizPanel').hidden=!active&&!joined;$('studentPanel').hidden=active||teacherRoute;}
+function clearStudent(){joined=false;roomCode='';answered=false;selectedAnswer=null;questionIndex=-1;lastQuestionSignature='';$('quizPanel').hidden=!teacher;$('studentPanel').hidden=teacherRoute||!studentLoggedIn;$('studentStatus').textContent='';$('joinCode').disabled=false;$('studentName').disabled=false;$('choices').replaceChildren();$('result').textContent='';}
+function switchTeacher(active){teacher=active;$('loginPanel').hidden=active||!teacherRoute;$('teacherPanel').hidden=!active;$('quizPanel').hidden=!active&&!joined;$('studentPanel').hidden=active||teacherRoute||!studentLoggedIn||joined;}
 function emitLogin(event){if(!teacherRoute)return;socket.emit('teacher:'+event,{username:$('username').value.trim(),password:$('password').value,...(event==='register'?{registrationKey:$('teacherRegistrationKey').value}:{})});}
 $('register').onclick=()=>emitLogin('register');$('login').onclick=()=>emitLogin('login');
 $('logout').onclick=()=>{socket.emit('teacher:logout',token);sessionStorage.removeItem('teacherToken');token=null;activeTeacherRoom='';snapshots.clear();switchTeacher(false);clearStudent();$('studentPanel').hidden=teacherRoute;$('teacherHistory').open=false;$('teacherHistoryItems').replaceChildren();};
-$('studentRegister').onclick=()=>socket.emit('student:register',{username:$('studentUsername').value,password:$('studentPassword').value});
-$('studentLogin').onclick=()=>socket.emit('student:login',{username:$('studentUsername').value,password:$('studentPassword').value});
+$('studentRegister').onclick=()=>socket.emit('student:register',{studentNumber:$('studentUsername').value,password:$('studentPassword').value});
+$('studentLogin').onclick=()=>socket.emit('student:login',{studentNumber:$('studentUsername').value,password:$('studentPassword').value});
 $('studentLogout').onclick=()=>{if(socket.connected)socket.emit('student:logout',studentToken);localStorage.removeItem('studentToken');sessionStorage.removeItem('studentToken');studentToken=null;studentLoggedIn=false;clearStudent();closeHistory();$('historyControl').hidden=true;$('studentCredentials').hidden=false;$('studentLogout').hidden=true;$('studentPassword').value='';$('studentAccountStatus').textContent='Not signed in.';};
 function closeHistory(){$('studentHistory').hidden=true;$('toggleHistory').textContent='Show My Answer History';$('toggleHistory').setAttribute('aria-expanded','false');}
 $('toggleHistory').onclick=()=>{const show=$('studentHistory').hidden;$('studentHistory').hidden=!show;$('toggleHistory').textContent=show?'Hide My Answer History':'Show My Answer History';$('toggleHistory').setAttribute('aria-expanded',String(show));if(show&&socket.connected)socket.emit('student:history');};
@@ -62,7 +62,7 @@ socket.on('teacher:history-data',data=>{
  historyPage=data.page;$('historyPage').textContent='Page '+(historyPage+1);$('historyPrev').disabled=historyPage===0;$('historyNext').disabled=!data.hasMore;
  const root=$('teacherHistoryItems');root.replaceChildren();if(!data.items.length)root.append(el('p','No saved results yet.','muted'));
  for(const r of data.items){const wrap=el('article',undefined,'room'),date=r.ended_at||r.last_answer_at||r.joined_at;
- wrap.append(el('strong',r.student_name+' — '+r.score+'/'+r.total_questions+' ('+Math.round(r.score/r.total_questions*100)+'%)'),el('p',r.quiz_title+' · Room '+r.room_code+' · '+(r.removed?'Removed':r.status)),el('p','Date: '+new Date(date).toLocaleString('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}),'muted'));
+ wrap.append(el('strong',r.student_name+' — '+r.score+'/'+r.total_questions+' ('+Math.round(r.score/r.total_questions*100)+'%)'),el('p','Student Number: '+(r.student_number||'Not recorded'),'muted'),el('p',r.quiz_title+' · Room '+r.room_code+' · '+(r.removed?'Removed':r.status)),el('p','Date: '+new Date(date).toLocaleString('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}),'muted'));
  const actions=el('div',undefined,'row');actions.append(button('Attempt PDF',()=>socket.emit('teacher:history-export',{attemptId:r.attempt_id,format:'pdf'}),'secondary'),button('Attempt CSV',()=>socket.emit('teacher:history-export',{attemptId:r.attempt_id,format:'csv'}),'secondary'));wrap.append(actions);root.append(wrap);}
 });
 socket.on('teacher:history-csv',csv=>{if(!teacher)return;const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='quiz-results.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
@@ -107,12 +107,12 @@ function render(s,isTeacher){if(isTeacher&&s.code!==activeTeacherRoom)return;if(
  }
  else if(s.finished)$('result').textContent='Quiz complete.';
 }
-function lockOnDisconnect(){setConnection(false);clearStudent();$('joinCode').value='';notice('Internet connection lost. To view or answer the quiz again, reconnect and re-enter the room code.');}
-socket.on('connect',()=>{setConnection(true);if(teacherRoute&&token)socket.emit('teacher:resume',token);if(!teacherRoute&&studentToken){$('studentCredentials').hidden=true;$('studentLogout').hidden=true;$('studentAccountStatus').textContent='Restoring your account…';socket.emit('student:resume',studentToken);}});
+function lockOnDisconnect(){setConnection(false);if(!teacherRoute)studentLoggedIn=false;clearStudent();$('joinCode').value='';notice('Internet connection lost. To view or answer the quiz again, reconnect and re-enter the room code.');}
+socket.on('connect',()=>{setConnection(true);if(teacherRoute&&token)socket.emit('teacher:resume',token);if(!teacherRoute&&studentToken){$('studentPanel').hidden=true;$('studentCredentials').hidden=true;$('studentLogout').hidden=true;$('studentAccountStatus').textContent='Restoring your account…';socket.emit('student:resume',studentToken);}});
 socket.on('disconnect',lockOnDisconnect);
 window.addEventListener('offline',lockOnDisconnect);
 socket.on('student:token',t=>{studentToken=t;localStorage.setItem('studentToken',t);sessionStorage.removeItem('studentToken');});
-socket.on('student:granted',data=>{if(teacherRoute)return;studentLoggedIn=true;closeHistory();$('historyControl').hidden=false;$('studentCredentials').hidden=true;$('studentLogout').hidden=false;$('studentUsername').value='';$('studentPassword').value='';$('studentAccountStatus').textContent='Signed in'+(data.username?' as '+data.username:'')+'. Enter the room code to join.';notice('Student account ready.');});
+socket.on('student:granted',data=>{if(teacherRoute)return;studentLoggedIn=true;$('studentPanel').hidden=joined;closeHistory();$('historyControl').hidden=false;$('studentCredentials').hidden=true;$('studentLogout').hidden=false;$('studentUsername').value='';$('studentPassword').value='';$('studentAccountStatus').textContent='Signed in'+(data.studentNumber?' · Student Number: '+data.studentNumber:'')+'. Enter the room code to join.';notice('Student account ready.');});
 socket.on('student:session-expired',()=>{if(teacherRoute)return;studentToken=null;studentLoggedIn=false;localStorage.removeItem('studentToken');sessionStorage.removeItem('studentToken');clearStudent();closeHistory();$('historyControl').hidden=true;$('studentCredentials').hidden=false;$('studentLogout').hidden=true;$('studentAccountStatus').textContent='Session expired. Please log in again.';});
 socket.on('student:message',notice);
 socket.on('student:logged-out',()=>{studentLoggedIn=false;});
@@ -124,7 +124,7 @@ socket.on('teacher:auth-message',notice);
 socket.on('teacher:logged-out',()=>notice('Logged out.'));
 socket.on('teacher:room-created',data=>{activeTeacherRoom=data.code;renderRooms();notice('New room code: '+data.code);});
 socket.on('teacher:room-closed',code=>{snapshots.delete(code);if(activeTeacherRoom===code){activeTeacherRoom='';$('quizPanel').hidden=true;}notice('Room '+code+' closed.');});
-socket.on('joined',data=>{joined=true;roomCode=data.code;questionIndex=-1;answered=false;$('studentPanel').hidden=true;$('studentStatus').textContent='Joined as '+data.name;notice('Joined room '+data.code);});
+socket.on('joined',data=>{joined=true;roomCode=data.code;questionIndex=-1;answered=false;$('studentPanel').hidden=true;$('joinCode').value='';$('studentName').value='';closeHistory();$('studentStatus').textContent='Joined as '+data.name;notice('Joined room '+data.code);});
 socket.on('session-closed',()=>{clearStudent();notice('Teacher closed the room.');});
 socket.on('participant-removed',()=>{clearStudent();$('joinCode').value='';lastStudentSnapshot=null;notice('Your teacher removed you from this quiz room. Contact your teacher if this was a mistake.');});
 let lastStudentSnapshot=null;
